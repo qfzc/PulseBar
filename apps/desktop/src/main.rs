@@ -1,6 +1,7 @@
 mod account;
 mod alerts;
 mod appearance;
+use pulsebar_core::i18n::{self, msg, tr};
 mod dashboard;
 #[cfg(target_os = "macos")]
 mod history;
@@ -59,6 +60,7 @@ enum Msg {
     Ready,
     SystemTheme(bool),
     SelectTheme(Option<bool>),
+    Language(&'static str),
     #[cfg(target_os = "macos")]
     ProbeTheme(bool),
     #[cfg(not(target_os = "linux"))]
@@ -112,19 +114,29 @@ struct App {
 #[cfg(not(target_os = "linux"))]
 struct Indicator(
     TrayIcon,
+    Vec<(MenuItem, &'static str)>,
     #[cfg(target_os = "macos")] objc2::rc::Retained<status_button::PulseBarStatusTarget>,
 );
 #[cfg(target_os = "linux")]
 struct Indicator(tokio::sync::watch::Sender<String>);
 impl Indicator {
+    fn translate(&self) {
+        #[cfg(not(target_os = "linux"))]
+        for (item, key) in &self.1 {
+            item.set_text(tr(key));
+        }
+        #[cfg(target_os = "linux")]
+        self.0.send_modify(|_| {});
+    }
     fn new() -> Self {
         #[cfg(not(target_os = "linux"))]
         {
-            let tray = build_tray().0;
+            let (tray, _, items) = build_tray();
             #[cfg(target_os = "macos")]
             let target = status_button::attach(&tray);
             Self(
                 tray,
+                items,
                 #[cfg(target_os = "macos")]
                 target,
             )
@@ -142,7 +154,10 @@ impl Indicator {
                 gtk::glib::MainContext::default().spawn_local(async move {
                     while rx.changed().await.is_ok() {
                         let title = rx.borrow_and_update();
-                        if let Some((_, summary)) = &indicator {
+                        if let Some((_, summary, items)) = &indicator {
+                            for (item, key) in items {
+                                item.set_text(tr(key));
+                            }
                             summary.set_text(if title.is_empty() { "PulseBar" } else { &title });
                         }
                     }
@@ -189,7 +204,8 @@ impl Indicator {
         }
     }
 }
-fn build_tray() -> (TrayIcon, MenuItem) {
+fn build_tray() -> (TrayIcon, MenuItem, Vec<(MenuItem, &'static str)>) {
+    let mut items = vec![];
     probe::mark("menu");
     let menu = Menu::new();
     let summary = MenuItem::new("PulseBar", false, None);
@@ -202,8 +218,9 @@ fn build_tray() -> (TrayIcon, MenuItem) {
         ("settings", "Settings"),
         ("quit", "Quit"),
     ] {
-        menu.append(&MenuItem::with_id(id, label, true, None))
-            .unwrap()
+        let item = MenuItem::with_id(id, tr(label), true, None);
+        menu.append(&item).unwrap();
+        items.push((item, label));
     }
     let mut rgba = vec![0; 32 * 32 * 4];
     // Antialiased template, matching the pulse in the dashboard toolbar.
@@ -265,7 +282,7 @@ fn build_tray() -> (TrayIcon, MenuItem) {
             }
         }
     }
-    (tray, summary)
+    (tray, summary, items)
 }
 fn panel_only() -> bool {
     cfg!(target_os = "linux") && std::env::args().any(|v| v == "--panel")
@@ -756,6 +773,9 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             a.tab = tab;
             return handle(a, Msg::Scroll(0.));
         }
+        Msg::Language(v) => {
+            a.save_error = Config::edit(|c| c.appearance.language = v.into()).is_err()
+        }
         Msg::SelectTheme(v) => a.save_error = Config::edit(|c| c.appearance.light = v).is_err(),
         #[cfg(target_os = "macos")]
         Msg::ProbeTheme(light) => appearance::probe(light),
@@ -1004,7 +1024,7 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
         #[cfg(target_os = "macos")]
         Msg::Context => {
             if let Some(tray) = &a.tray {
-                tray.1.popup();
+                tray.2.popup();
             }
         }
         #[cfg(target_os = "macos")]
@@ -1074,6 +1094,11 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             }
             a.save_error = false;
             a.alerts.retain(&a.config, &c);
+            if i18n::select(&c.appearance.language)
+                && let Some(t) = &a.tray
+            {
+                t.translate();
+            }
             a.config = c;
             a.data.retain(|id, _| {
                 a.senders
@@ -1141,6 +1166,11 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             }
             a.save_error = false;
             a.alerts.retain(&a.config, &c);
+            if i18n::select(&c.appearance.language)
+                && let Some(t) = &a.tray
+            {
+                t.translate();
+            }
             a.config = c;
             a.error = false;
             refresh_summary(a)
@@ -1485,4 +1515,61 @@ fn tray_returns_home_and_keeps_draft_private() {
     assert!(!a.in_section() && a.id.is_some());
     let _ = handle(&mut a, Msg::Open);
     assert!(a.id.is_none());
+}
+
+#[test]
+fn language_switch_keeps_live_state() {
+    // Isolate process-wide locale from tests asserting English UI strings.
+    if std::env::var_os("PULSEBAR_LANGUAGE_TEST").is_none() {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "language_switch_keeps_live_state"])
+                .env("PULSEBAR_LANGUAGE_TEST", "1")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let (mut app, _) = boot(std::time::Instant::now());
+    let (tx, mut rx) = mpsc::channel(1);
+    app.senders.insert("codex-subscription".into(), tx);
+    app.config.tray = vec!["@memory".into(), "@disk".into()];
+    app.config.memory_alert = Some(50.);
+    let s = Snapshot {
+        id: "sys-core".into(),
+        name: "System".into(),
+        summary: String::new(),
+        cards: ["Memory", "Disk"]
+            .map(|label| Card::ProgressBar {
+                label: label.into(),
+                used: 3.,
+                total: 4.,
+                unit: "GiB".into(),
+                reset_hint: None,
+            })
+            .into(),
+    };
+    assert_eq!(app.alerts.observe(&app.config, &s).len(), 1);
+    app.data.insert(s.id.clone(), s);
+    let _ = handle(&mut app, Msg::Account(account::Event::Edit(None)));
+    let _ = handle(
+        &mut app,
+        Msg::Account(account::Event::Input(0, "Memory".into())),
+    );
+    for (lang, label) in [("zh-CN", "磁盘"), ("en", "Disk")] {
+        let mut config = app.config.clone();
+        config.appearance.language = lang.into();
+        let _ = handle(&mut app, Msg::Preferences(config));
+        assert!(app.editing);
+        assert_eq!(app.editor.as_ref().unwrap().fields[0], "Memory");
+        assert!(app.last_display.title.contains(label));
+        assert_eq!(app.last_display.title.matches("75%").count(), 2);
+        assert!(
+            app.alerts
+                .observe(&app.config, &app.data["sys-core"])
+                .is_empty()
+        );
+        assert_eq!(rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    }
 }

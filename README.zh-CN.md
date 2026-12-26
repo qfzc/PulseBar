@@ -13,7 +13,7 @@
 
 <p><img src="docs/images/overview-light.png" alt="浅色概览，展示硬件负载、实时网络速率与订阅剩余额度" width="46%"> <img src="docs/images/overview-dark.png" alt="深色概览，按来源和模型组展示五小时及每周额度" width="46%"></p>
 
-*截图来自 macOS 版 PulseBar 0.2.16，图中所有读数均为模拟数据。应用界面为英文。*
+*截图来自 macOS 版 PulseBar 0.2.16，图中所有读数均为模拟数据。图中使用英文界面。*
 
 ## 为什么选 PulseBar？
 
@@ -58,9 +58,17 @@
 
 硬件监测无需登录。要查看订阅，请先安装对应官方 CLI 并在其中登录。PulseBar 通过本机 CLI 查询服务，可能产生网络访问，不发送模型提示，也没有遥测。Claude Code 额度查询需要受支持的 Unix 版本。Antigravity 的 Claude/GPT 是共享模型组。空缺窗口用横线表示，不代表额度耗尽。
 
-在 **Settings → Menu bar** 固定、移除或重排指标。在 **General** 关闭不需要的监测。
+在 **设置 → 菜单栏** 固定、移除或重排指标。在 **通用** 关闭不需要的监测。
 配置文件为 `~/.config/pulsebar/config.toml`。`PULSEBAR_HOME` 只隔离 PulseBar 配置和插件，不隔离官方登录。
 参阅[示例配置](examples/config.toml)、[订阅来源](docs/subscriptions.md)和[完整配置说明](README.md#configuration)。
+
+## 界面语言（本地构建）
+
+在 **设置 → 通用 → 语言** 选择 **系统**、**简体中文** 或 **English**。切换立即更新面板、菜单和固定读数，命令行下次运行时读取同一设置。也可在 `config.toml` 的 `[appearance]` 下设置 `language = "system"`、`"zh-CN"` 或 `"en"`。手动选择优先，旧配置未指定时跟随系统。
+
+系统模式在启动时读取 macOS（包括从 Finder 启动）或 Windows 的首选界面语言。Linux 按 LANGUAGE、LC_ALL、LC_MESSAGES、LANG 的顺序选择，C/POSIX 环境使用英文。支持 zh、zh-Hans、zh_CN.UTF-8、zh-SG 和 zh-MY 等简体中文变体，其余语言回退到英文。更改系统语言后请重启应用。命令、JSON、标识、用户输入、模型名及外部插件数据保留原值。
+
+新增语言时，在 [messages.in](crates/core/src/messages.in) 扩展对照译文，保留英文键和 `{}` 参数的数量与顺序。在 [i18n.rs](crates/core/src/i18n.rs) 扩展语言选择与查找逻辑，在通用设置添加语言自称，运行 `cargo test --workspace` 并检查两种面板宽度。
 
 ## 命令行与源码构建
 

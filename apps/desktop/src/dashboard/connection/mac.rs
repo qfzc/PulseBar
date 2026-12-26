@@ -26,7 +26,7 @@ pub(super) fn browse(id: window::Id, g: u64, start: String) -> Task<Msg> {
                 let _: () = msg_send![panel,setCanCreateDirectories:false];
                 let _: () = msg_send![panel,setShowsHiddenFiles:true];
                 let _: () = msg_send![panel,setAllowsMultipleSelection:false];
-                let _: () = msg_send![panel,setPrompt:&*NSString::from_str("Choose profile")];
+                let _: () = msg_send![panel,setPrompt:&*NSString::from_str(pulsebar_core::i18n::tr("Choose profile"))];
                 if Path::new(&start).is_absolute() {
                     let url:*mut AnyObject=msg_send![class!(NSURL),fileURLWithPath:&*NSString::from_str(&start),isDirectory:true];
                     let _:()=msg_send![panel,setDirectoryURL:url];

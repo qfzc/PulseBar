@@ -1,3 +1,4 @@
+use pulsebar_core::i18n::{msg, tr};
 use pulsebar_core::{Card, Snapshot, Status};
 use std::io::IsTerminal;
 use unicode_segmentation::UnicodeSegmentation;
@@ -79,18 +80,28 @@ fn pair(out: &mut String, label: &str, value: &str, w: usize) {
 pub fn render(data: &[Snapshot], width: usize) -> String {
     let mut out = String::new();
     if data.is_empty() {
-        return wrap("No active monitors", width).join("\n") + "\n";
+        return wrap(tr("No active monitors"), width).join("\n") + "\n";
     }
     for s in data {
+        let built_in = !s.id.starts_with("external/");
+        let display = |v: &str| pulsebar_core::i18n::card_text(&s.id, v);
+        let name = if matches!(
+            s.id.as_str(),
+            "sys-core" | "gpu-local" | "codex-subscription" | "claude-subscription"
+        ) {
+            tr(&s.name)
+        } else {
+            &s.name
+        };
         if !out.is_empty() {
             out.push('\n')
         }
-        for part in wrap(&format!("[{}]", s.name), width) {
+        for part in wrap(&format!("[{name}]"), width) {
             out.push_str(&part);
             out.push('\n')
         }
         if width >= 26 {
-            pair(&mut out, "Metric", "Reading", width)
+            pair(&mut out, tr("Metric"), tr("Reading"), width)
         }
         out.push_str(&"-".repeat(width));
         out.push('\n');
@@ -99,7 +110,7 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
                 &mut out,
                 k,
                 if v.trim().is_empty() {
-                    "Unknown"
+                    tr("Unknown")
                 } else {
                     v.trim()
                 },
@@ -107,7 +118,7 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
             )
         };
         if s.cards.is_empty() {
-            emit("Status", "Unknown".into())
+            emit(tr("Status"), tr("Unknown").into())
         }
         if let Some(r) = pulsebar_plugins_ai::subscriptions::reading(s) {
             for (key, w) in [("5h", r.five_hour.as_ref()), ("7d", r.seven_day.as_ref())]
@@ -115,34 +126,45 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
                 .filter(|_| r.source != "agy-usage")
                 .chain(r.additional.iter().map(|(k, w)| (k.as_str(), Some(w))))
             {
+                let key = key.rsplit_once(" · ").map_or_else(
+                    || tr(key).to_owned(),
+                    |(model, period)| format!("{model} · {}", tr(period)),
+                );
+                let key = &key;
                 if let Some(w) = w {
                     if let Some(left) = w.count_label() {
-                        emit(key, format!("{left} remaining"));
+                        emit(key, msg("{} remaining", &[&left]));
                     }
                     if !w.count_only() {
                         emit(
                             key,
-                            format!(
-                                "{:.2}% used, {:.2}% remaining",
-                                w.used_percent, w.remaining_percent
+                            msg(
+                                "{}% used, {}% remaining",
+                                &[
+                                    &format!("{:.2}", w.used_percent),
+                                    &format!("{:.2}", w.remaining_percent),
+                                ],
                             ),
                         );
                     }
                     if let Some(t) = w.resets_at {
-                        emit("Reset (Unix)", t.to_string())
+                        emit(tr("Reset (Unix)"), t.to_string())
                     }
                 } else {
-                    emit(key, "Unavailable".into())
+                    emit(key, tr("Unavailable").into())
                 }
             }
             if let Some(e) = r.error {
-                emit("Status", e)
+                emit(
+                    tr("Status"),
+                    tr(pulsebar_plugins_ai::subscriptions::issue(&e)).into(),
+                )
             }
             if let Some(p) = r.plan {
-                emit("Plan", p)
+                emit(tr("Plan"), p)
             }
-            emit("Source", r.source);
-            emit("Sampled (Unix)", r.sampled_at.to_string());
+            emit(tr("Source"), r.source);
+            emit(tr("Sampled (Unix)"), r.sampled_at.to_string());
             continue;
         }
         for card in &s.cards {
@@ -155,17 +177,21 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
                 } => {
                     let state = match status {
                         Status::Normal => "",
-                        Status::Warn => "WARN ",
-                        Status::Alert => "ALERT ",
+                        Status::Warn => tr("WARN "),
+                        Status::Alert => tr("ALERT "),
                     };
                     let value = if value.trim().is_empty() {
-                        "Unknown"
+                        tr("Unknown")
                     } else {
                         value
                     };
                     emit(
-                        if label == "Unknown" { "Status" } else { label },
-                        format!("{state}{value} {unit}"),
+                        &if built_in && label == "Unknown" {
+                            tr("Status").to_owned()
+                        } else {
+                            display(label)
+                        },
+                        format!("{state}{} {}", display(value), display(unit)),
                     )
                 }
                 Card::ProgressBar {
@@ -176,28 +202,31 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
                     reset_hint,
                 } => {
                     emit(
-                        label,
+                        &display(label),
                         if used.is_finite() && total.is_finite() && *total > 0. {
                             format!("{used:.2} / {total:.2} {unit}")
                         } else {
-                            "Unknown".into()
+                            tr("Unknown").into()
                         },
                     );
                     if let Some(h) = reset_hint {
-                        emit("Reset", h.clone())
+                        emit(tr("Reset"), h.clone())
                     }
                 }
                 Card::Sparkline {
                     label,
                     current_text,
                     ..
-                } => emit(label, current_text.clone()),
+                } => emit(&display(label), current_text.clone()),
                 Card::StatusList { items } => {
                     if items.is_empty() {
-                        emit("Status", "No items".into())
+                        emit(tr("Status"), tr("No items").into())
                     }
                     for item in items {
-                        emit(&item.title, format!("{} {}", item.subtitle, item.badge))
+                        emit(
+                            &item.title,
+                            format!("{} {}", display(&item.subtitle), item.badge),
+                        )
                     }
                 }
             }

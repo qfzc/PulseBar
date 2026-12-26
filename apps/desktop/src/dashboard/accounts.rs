@@ -3,11 +3,20 @@ use crate::account::Event as E;
 use iced::widget::column;
 use pulsebar_plugins_ai::accounts::supported;
 pub(super) fn chip(p: Ink, title: &'static str, msg: Option<Msg>, on: bool) -> El<'static> {
+    styled_chip(p, title, msg, on, false)
+}
+fn styled_chip(
+    p: Ink,
+    title: &'static str,
+    msg: Option<Msg>,
+    on: bool,
+    destructive: bool,
+) -> El<'static> {
     button(text(title).size(12).font(bold()))
         .padding([6, 9])
         .on_press_maybe(msg)
         .style(move |_, status| {
-            let color = if title == "Remove" { p.warn } else { p.cyan };
+            let color = if destructive { p.warn } else { p.cyan };
             let active = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
                 background: Some(
@@ -37,17 +46,18 @@ pub(super) fn chip(p: Ink, title: &'static str, msg: Option<Msg>, on: bool) -> E
         .into()
 }
 pub(super) fn save(p: Ink, d: &account::Draft, blocked: bool) -> El<'static> {
-    chip(
+    styled_chip(
         p,
         if d.busy {
-            "Saving…"
+            tr("Saving…")
         } else if d.confirm {
-            "Remove"
+            tr("Remove")
         } else {
-            "Save"
+            tr("Save")
         },
         (!blocked && !d.busy).then_some(Msg::Account(E::Save)),
         true,
+        d.confirm && !d.busy,
     )
 }
 pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
@@ -55,19 +65,21 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
     let mut col = Column::new().spacing(9);
     if d.conflict(&a.config) {
         col = col.push(
-            text("Changed on disk. Cancel and reopen to use the latest account.")
-                .size(13)
-                .color(p.warn),
+            text(tr(
+                "Changed on disk. Cancel and reopen to use the latest account.",
+            ))
+            .size(13)
+            .color(p.warn),
         );
     } else if let Some(err) = d.error {
-        col = col.push(text(err).size(13).color(p.warn))
+        col = col.push(text(tr(err)).size(13).color(p.warn))
     }
     if d.confirm {
         return col.push(wrap(p,column![
- text("Remove this account?").font(bold()).size(15).color(p.fg),
- text(d.before.as_ref().map(|s|s.name.clone()).unwrap_or_default()).shaping(text::Shaping::Advanced).wrapping(text::Wrapping::Glyph).color(p.violet).size(14),
- text("Monitoring and menu pins will stop. Shared credentials stay in your system store.").size(13).color(p.sub),
- chip(p,"Keep account",Some(Msg::Account(E::Confirm(false))),false),
+ text(tr("Remove this account?")).font(bold()).size(15).color(p.fg),
+ text(d.before.as_ref().map(|s|s.name.clone()).unwrap_or_default()).wrapping(iced::widget::text::Wrapping::Glyph).color(p.violet).size(14),
+ text(tr("Monitoring and menu pins will stop. Shared credentials stay in your system store.")).size(13).color(p.sub),
+ chip(p,tr("Keep account"),Some(Msg::Account(E::Confirm(false))),false),
 ].spacing(10))).into();
     }
     let mut types = iced::widget::Row::new().spacing(6);
@@ -81,7 +93,7 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
     }
     col = col.push(types);
     if d.before.as_ref().is_some_and(|s| s.kind != d.provider) {
-        col=col.push(text("Saving resets custom paths, user ID, credentials and the old alert. Enter new values below.").size(12).color(p.warn));
+        col=col.push(text(tr("Saving resets custom paths, user ID, credentials and the old alert. Enter new values below.")).size(12).color(p.warn));
     }
     let same = d
         .before
@@ -92,22 +104,22 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
             return optional;
         }
         match d.checks.map(|r| r[index]) {
-            None => "Checking local store…",
-            Some(Ok(true)) => "Verified · blank keeps it",
+            None => tr("Checking local store…"),
+            Some(Ok(true)) => tr("Verified · blank keeps it"),
             Some(Ok(false)) => optional,
-            Some(Err(issue)) => issue.hint(),
+            Some(Err(issue)) => tr(issue.hint()),
         }
     };
     for (i, (label, hint)) in [
-        ("Account name", "Personal"),
-        ("Service base URL", "https://api.example.org"),
-        ("User ID", "Optional numeric ID"),
+        (tr("Account name"), tr("Personal")),
+        (tr("Service base URL"), "https://api.example.org"),
+        (tr("User ID"), tr("Optional numeric ID")),
         (
-            "Access token",
+            tr("Access token"),
             hint(
                 0,
                 same.is_some_and(|s| s.key_ref.is_some()),
-                "Bearer token, if needed",
+                tr("Bearer token, if needed"),
             ),
         ),
         (
@@ -115,16 +127,16 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
             hint(
                 1,
                 same.is_some_and(|s| s.cookie_ref.is_some()),
-                "Session cookie, if needed",
+                tr("Session cookie, if needed"),
             ),
         ),
         (
             if d.provider == "sub2api" {
-                "Low balance  ·  provider units"
+                tr("Low balance  ·  provider units")
             } else {
-                "Low balance  ·  quota"
+                tr("Low balance  ·  quota")
             },
-            "Off until a limit is entered",
+            tr("Off until a limit is entered"),
         ),
     ]
     .into_iter()
@@ -157,14 +169,16 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
         col = col.push(column![section(p, label), field].spacing(3))
     }
     col = col.push(
-        text("Credentials stay in the system store. Changing provider or URL clears both inputs.")
-            .size(12)
-            .color(p.sub),
+        text(tr(
+            "Credentials stay in the system store. Changing provider or URL clears both inputs.",
+        ))
+        .size(12)
+        .color(p.sub),
     );
     if d.before.is_some() {
         col = col.push(chip(
             p,
-            "Remove account…",
+            tr("Remove account…"),
             Some(Msg::Account(E::Confirm(true))),
             false,
         ))
@@ -179,14 +193,18 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
     let mut col = column![
         row![
             p.icon(Icon::Wallet, p.violet, 17.),
-            text("AI accounts")
+            text(tr("AI accounts"))
                 .font(bold())
                 .size(14)
                 .color(p.fg)
                 .width(Fill),
             chip(
                 p,
-                if draft.is_some() { "Resume" } else { "+ Add" },
+                if draft.is_some() {
+                    tr("Resume")
+                } else {
+                    tr("+ Add")
+                },
                 Some(Msg::Account(E::Edit(draft.clone().flatten()))),
                 true
             )
@@ -203,14 +221,13 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
         let mut group = column![
             row![
                 text(detail_title(&a.config, &s.name, a.panel_limit.width))
-                    .shaping(text::Shaping::Advanced)
                     .size(14)
                     .font(bold())
                     .width(Fill)
                     .color(p.fg),
                 chip(
                     p,
-                    "Edit",
+                    tr("Edit"),
                     draft
                         .as_ref()
                         .is_none_or(|d| d.as_ref() == Some(&s.name))
@@ -226,7 +243,7 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
         let mut status = s.kind.clone();
         let mut details = Column::new().spacing(4);
         if !enabled {
-            status.push_str("  ·  Paused")
+            status.push_str(tr("  ·  Paused"))
         } else if let Some(snapshot) = a.data.get(&id) {
             for c in &snapshot.cards {
                 if let Card::MetricValue {
@@ -235,13 +252,13 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
                     && label != "Reset"
                 {
                     if label == "Balance" {
-                        status.push_str(&format!("  ·  Balance  {value} {unit}"))
+                        status.push_str(&msg("  ·  Balance  {} {}", &[value, tr(unit)]))
                     } else {
                         details = details.push(
                             text(if label == "Unknown" {
-                                value.clone()
+                                tr(value).to_owned()
                             } else {
-                                format!("{label}   {value} {unit}")
+                                format!("{}   {} {}", tr(label), tr(value), tr(unit))
                             })
                             .size(12)
                             .color(if label == "Unknown" || label == "Retry at" {
@@ -249,25 +266,28 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
                             } else {
                                 p.sub
                             })
-                            .wrapping(text::Wrapping::Glyph),
+                            .wrapping(iced::widget::text::Wrapping::Glyph),
                         );
                     }
                 }
             }
         } else {
-            status.push_str("  ·  Connecting…")
+            status.push_str(tr("  ·  Connecting…"))
         }
         group = group.push(
             text(status)
                 .size(13)
                 .color(p.sub)
-                .wrapping(text::Wrapping::Glyph),
+                .wrapping(iced::widget::text::Wrapping::Glyph),
         );
         group = group.push(details);
         let mut pins = iced::widget::Row::new()
             .spacing(6)
             .align_y(Alignment::Center);
-        for (label, k) in [("Balance", id.clone()), ("Today", format!("@today:{id}"))] {
+        for (label, k) in [
+            (tr("Balance"), id.clone()),
+            (tr("Today"), format!("@today:{id}")),
+        ] {
             let selected = a.config.tray.contains(&k);
             pins = pins.push(chip(
                 p,
@@ -283,7 +303,7 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
                 Space::with_width(Fill),
                 chip(
                     p,
-                    "Retry",
+                    tr("Retry"),
                     enabled.then_some(Msg::Action(id, String::new())),
                     false
                 )
@@ -295,9 +315,9 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
     }
     col = col.push(
         text(if empty {
-            "Add a provider to track balance and spending."
+            tr("Add a provider to track balance and spending.")
         } else {
-            "Pin Balance or Today to the menu bar."
+            tr("Pin Balance or Today to the menu bar.")
         })
         .size(12)
         .color(p.sub),

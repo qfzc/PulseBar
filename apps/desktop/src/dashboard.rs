@@ -11,8 +11,12 @@ mod accounts;
 use super::*;
 use iced::font::Weight;
 use iced::widget::canvas::{Frame, Path, Stroke};
+use iced::widget::text::Shaping;
 use iced::widget::{Column, Space, toggler, tooltip};
-use iced::widget::{button, canvas, column, container, row, text};
+use iced::widget::{button, canvas, column, container, row};
+fn text<'a>(v: impl iced::advanced::text::IntoFragment<'a>) -> widget::Text<'a> {
+    widget::text(v).shaping(Shaping::Advanced)
+}
 type El<'a> = Element<'a, Msg>;
 
 const BODY_TOP: f32 = 44.;
@@ -495,6 +499,7 @@ impl canvas::Program<Msg> for Chart<'_> {
                     rgb(0x253349),
                 );
                 f.fill_text(canvas::Text {
+                    shaping: Shaping::Advanced,
                     content: format!("{age}   {value}"),
                     position: Point::new(x + width / 2., 3.),
                     horizontal_alignment: iced::alignment::Horizontal::Center,
@@ -525,7 +530,7 @@ pub(super) fn load(s: &Snapshot) -> Option<f32> {
 fn elapsed_label(d: std::time::Duration) -> String {
     let v = d.as_secs_f32();
     if d.is_zero() {
-        "Latest".into()
+        tr("Latest").into()
     } else if v < 0.1 {
         format!("-{}ms", d.as_millis().max(1))
     } else if v < 10. {
@@ -549,7 +554,7 @@ fn history_axis(stamps: &[std::time::Instant], count: usize, p: Ink) -> El<'stat
                 .color(p.sub)
                 .width(Fill)
                 .center(),
-            text("Latest")
+            text(tr("Latest"))
                 .size(12)
                 .color(p.sub)
                 .width(Fill)
@@ -557,9 +562,9 @@ fn history_axis(stamps: &[std::time::Instant], count: usize, p: Ink) -> El<'stat
         ],
         _ => row![
             text(if count == 1 {
-                "First sample".into()
+                tr("First sample").into()
             } else {
-                format!("{} samples", count)
+                msg("{} samples", &[&count.to_string()])
             })
             .size(12)
             .color(p.sub)
@@ -569,14 +574,14 @@ fn history_axis(stamps: &[std::time::Instant], count: usize, p: Ink) -> El<'stat
 }
 fn hero<'a>(a: &'a App, p: Ink, cpu: bool, pts: &[f32]) -> El<'a> {
     let (title, c) = if cpu {
-        ("CPU usage", p.cyan)
+        (tr("CPU usage"), p.cyan)
     } else {
-        ("GPU usage", p.violet)
+        (tr("GPU usage"), p.violet)
     };
     let Some(v) = pts.last() else {
         return wrap(
             p,
-            text(format!("{title} unavailable")).size(13).color(p.sub),
+            text(msg("{} unavailable", &[title])).size(13).color(p.sub),
         );
     };
     let stamps = &a.stamps[usize::from(!cpu)];
@@ -604,8 +609,8 @@ fn hero<'a>(a: &'a App, p: Ink, cpu: bool, pts: &[f32]) -> El<'a> {
         column![
             row![
                 stat(title, *v, true),
-                stat("Average", avg, false),
-                stat("Peak", peak, false)
+                stat(tr("Average"), avg, false),
+                stat(tr("Peak"), peak, false)
             ],
             graphic(Chart(pts.to_vec(), c, stamps, false))
                 .width(Fill)
@@ -643,8 +648,14 @@ fn cores<'a>(items: &'a [pulsebar_core::Item], p: Ink) -> El<'a> {
         p,
         column![
             row![
-                text("Core activity").font(bold()).size(13).width(Fill),
-                text(format!("{} cores", items.len())).size(12).color(p.sub)
+                text(tr("Core activity")).font(bold()).size(13).width(Fill),
+                text(if items.len() == 1 {
+                    tr("1 core").to_owned()
+                } else {
+                    msg("{} cores", &[&items.len().to_string()])
+                })
+                .size(12)
+                .color(p.sub)
             ],
             grid
         ]
@@ -675,13 +686,13 @@ fn name(key: &str) -> String {
         CLAUDE => "Claude",
         CPU => "CPU",
         GPU => "GPU",
-        MEM => "Memory",
-        DISK => "Disk",
-        NET => "Network",
-        "ai-cli-usage" => "Tool usage",
+        MEM => tr("Memory"),
+        DISK => tr("Disk"),
+        NET => tr("Network"),
+        "ai-cli-usage" => tr("Tool usage"),
         _ => {
             return if let Some(id) = key.strip_prefix("@today:") {
-                format!("{} · Today", name(id))
+                msg("{} · Today", &[&name(id)])
             } else {
                 key.split_once('/').map_or(key, |(_, n)| n).into()
             };
@@ -691,8 +702,8 @@ fn name(key: &str) -> String {
 }
 fn friendly(key: &str) -> String {
     match key {
-        CPU => "System",
-        GPU => "Graphics",
+        CPU => tr("System"),
+        GPU => tr("Graphics"),
         _ => return name(key),
     }
     .into()
@@ -812,6 +823,9 @@ fn rate(v: f32, short: bool) -> String {
     } else {
         format!("{num} {unit}iB/s")
     }
+}
+fn capacity_key(key: &str) -> &'static str {
+    if key == MEM { "Memory" } else { "Disk" }
 }
 fn bar<'a>(s: &'a Snapshot, target: &str) -> Option<(f64, f64, &'a str)> {
     s.cards.iter().find_map(|c| match c {
@@ -955,14 +969,13 @@ fn legacy_summary(a: &App) -> String {
                 format!("{}{sep}{amount}", alias(&a.config, &s.name, limit))
             }
             MEM | DISK => {
-                let n = name(key);
-                let Some((u, t, _)) = bar(s, &n) else {
+                let Some((u, t, _)) = bar(s, capacity_key(key)) else {
                     continue;
                 };
                 let pct = 100. * u / t.max(0.01);
                 format!(
                     "{} {pct: >3.0}%{}",
-                    if key == MEM { "RAM" } else { "Disk" },
+                    if key == MEM { "RAM" } else { tr("Disk") },
                     if a.config.tray_graphs {
                         format!(" {}", mini(&[pct as f32]).trim())
                     } else {
@@ -983,9 +996,10 @@ fn legacy_summary(a: &App) -> String {
             }
             CPU | GPU if a.config.tray_graphs && !double => format!(
                 "{} {}",
-                status_text(&s.summary),
+                status_text(tr(&s.summary)),
                 mini(if key == CPU { cpu(s) } else { &a.gpu })
             ),
+            GPU => status_text(tr(&s.summary)),
             _ => status_text(&s.summary),
         };
         if double {
@@ -1122,11 +1136,11 @@ fn capacity_detail(p: Ink, label: &str, used: f64, total: f64, unit: &str) -> El
                     p.sub,
                     16.
                 ),
-                text(label.to_owned()).size(13).width(Fill),
+                text(tr(label).to_owned()).size(13).width(Fill),
                 text(if label == "Swap" {
-                    "No allocation"
+                    tr("No allocation")
                 } else {
-                    "Unavailable"
+                    tr("Unavailable")
                 })
                 .size(13)
                 .color(p.sub)
@@ -1143,9 +1157,9 @@ fn capacity_detail(p: Ink, label: &str, used: f64, total: f64, unit: &str) -> El
     };
     let mut values = Column::new().spacing(7);
     for (key, n) in [
-        ("Used", used),
-        ("Available", (total - used).max(0.)),
-        ("Total", total),
+        (tr("Used"), used),
+        (tr("Available"), (total - used).max(0.)),
+        (tr("Total"), total),
     ] {
         values = values.push(
             row![
@@ -1162,7 +1176,7 @@ fn capacity_detail(p: Ink, label: &str, used: f64, total: f64, unit: &str) -> El
     wrap(
         p,
         column![
-            text(label.to_owned()).font(bold()).size(15).color(p.fg),
+            text(tr(label).to_owned()).font(bold()).size(15).color(p.fg),
             row![
                 graphic(Ring(
                     ratio,
@@ -1193,7 +1207,7 @@ pub(super) fn shift(order: &mut [String], key: &str, down: bool) -> bool {
     order.swap(i, j);
     true
 }
-fn capacity(p: Ink, title: &str, u: f64, t: f64, unit: &str) -> El<'static> {
+fn capacity(p: Ink, title: &str, u: f64, t: f64, unit: &str, localized: bool) -> El<'static> {
     let (i, color) = match title {
         "Disk" => (Icon::Disk, p.cyan),
         "Swap" => (Icon::Swap, p.sub),
@@ -1201,8 +1215,8 @@ fn capacity(p: Ink, title: &str, u: f64, t: f64, unit: &str) -> El<'static> {
         _ => (Icon::Memory, p.cyan),
     };
     let ratio = (u / t.max(0.01)).clamp(0., 1.) as f32;
-    let usage = if title == "Disk" {
-        format!("{u:.1} {unit} used")
+    let usage = if localized && title == "Disk" {
+        msg("{} {} used", &[&format!("{u:.1}"), unit])
     } else {
         format!("{u:.1} / {t:.1} {unit}")
     };
@@ -1215,7 +1229,10 @@ fn capacity(p: Ink, title: &str, u: f64, t: f64, unit: &str) -> El<'static> {
         } else {
             p.icon(i, color, 15.)
         },
-        text(title.to_owned()).size(12).width(Fill).color(p.fg),
+        text(if localized { tr(title) } else { title }.to_owned())
+            .size(12)
+            .width(Fill)
+            .color(p.fg),
         text(usage).size(12).font(Font::MONOSPACE).color(p.sub)
     ]
     .spacing(7)
@@ -1261,6 +1278,7 @@ fn memory_label(label: &str) -> &str {
 }
 fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a> {
     let account = s.id.starts_with("ai-proxy/");
+    let display = |v: &str| pulsebar_core::i18n::card_text(&s.id, v);
     let mut col = column![
         row![
             p.icon(
@@ -1269,11 +1287,14 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 17.
             ),
             text(if detail {
-                s.name.clone()
+                if s.id == GPU {
+                    tr(&s.name).to_owned()
+                } else {
+                    s.name.clone()
+                }
             } else {
                 alias(config, &s.name, 23)
             })
-            .shaping(text::Shaping::Advanced)
             .wrapping(iced::widget::text::Wrapping::Glyph)
             .font(bold())
             .size(14)
@@ -1292,11 +1313,14 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 unit,
                 status,
             } => {
-                let muted = matches!(value.as_str(), "Unknown" | "Not supplied");
+                let muted = !s.id.starts_with("external/")
+                    && matches!(value.as_str(), "Unknown" | "Not supplied");
                 let v = if muted && !detail {
                     "—".to_owned()
                 } else {
-                    format!("{value} {unit}").trim().to_owned()
+                    format!("{} {}", display(value), display(unit))
+                        .trim()
+                        .to_owned()
                 };
                 let low = account
                     && label == "Balance"
@@ -1327,7 +1351,7 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 if v.chars().count() > 19 {
                     col = col.push(
                         column![
-                            text(label).size(12).color(p.sub),
+                            text(display(label)).size(12).color(p.sub),
                             text(v)
                                 .wrapping(iced::widget::text::Wrapping::Glyph)
                                 .font(Font::MONOSPACE)
@@ -1340,10 +1364,14 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 }
                 col = col.push(
                     row![
-                        text(if label == "Unknown" { "Status" } else { label })
-                            .size(12)
-                            .width(FillPortion(2))
-                            .color(p.sub),
+                        text(if label == "Unknown" && !s.id.starts_with("external/") {
+                            tr("Status").to_owned()
+                        } else {
+                            display(label)
+                        })
+                        .size(12)
+                        .width(FillPortion(2))
+                        .color(p.sub),
                         text(v)
                             .wrapping(iced::widget::text::Wrapping::Glyph)
                             .size(n)
@@ -1362,10 +1390,17 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 unit,
                 reset_hint,
             } => {
-                col = col.push(capacity(p, label, *used, *total, unit));
+                col = col.push(capacity(
+                    p,
+                    label,
+                    *used,
+                    *total,
+                    unit,
+                    s.id == GPU || s.id == CPU,
+                ));
                 if s.id == GPU && label == "Unified memory" {
                     col = col.push(
-                        text("System memory shared by CPU and GPU")
+                        text(tr("System memory shared by CPU and GPU"))
                             .size(12)
                             .color(p.sub),
                     );
@@ -1395,12 +1430,12 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                                 .size(14)
                                 .color(p.fg),
                         )
-                        .push(text(&item.subtitle).size(12).color(p.sub));
+                        .push(text(display(&item.subtitle)).size(12).color(p.sub));
                     if s.id.starts_with("llm-local/")
                         && let Some(id) = &item.action_id
                     {
                         col = col.push(
-                            button(text("Unload model").size(13))
+                            button(text(tr("Unload model")).size(13))
                                 .on_press(Msg::Action(s.id.clone(), id.clone())),
                         )
                     }
@@ -1432,7 +1467,6 @@ fn switch(p: Ink, on: bool, msg: Msg) -> El<'static> {
 fn setting(label: impl Into<String>, p: Ink, on: bool, msg: Msg) -> El<'static> {
     row![
         text(short_name(&label.into(), 22))
-            .shaping(text::Shaping::Advanced)
             .width(Fill)
             .size(14)
             .color(p.fg),
@@ -1442,13 +1476,14 @@ fn setting(label: impl Into<String>, p: Ink, on: bool, msg: Msg) -> El<'static> 
     .height(26)
     .into()
 }
-fn theme_picker(p: Ink, current: Option<bool>) -> El<'static> {
+fn picker<T: Copy + PartialEq + 'static>(
+    p: Ink,
+    current: T,
+    options: [(&'static str, T); 3],
+    select: fn(T) -> Msg,
+) -> El<'static> {
     let mut bar = widget::Row::new().spacing(3);
-    for (label, choice) in [
-        ("System", None),
-        ("Light", Some(true)),
-        ("Dark", Some(false)),
-    ] {
+    for (label, choice) in options {
         let selected = current == choice;
         bar = bar.push(
             button(text(label).font(bold()).size(13).center().width(Fill))
@@ -1475,14 +1510,17 @@ fn theme_picker(p: Ink, current: Option<bool>) -> El<'static> {
                         ..Default::default()
                     }
                 })
-                .on_press(Msg::SelectTheme(choice)),
+                .on_press(select(choice)),
         );
     }
     bar.into()
 }
 fn tabs(a: &App, p: Ink) -> El<'static> {
     let mut tabs = widget::Row::new().spacing(3);
-    for (i, title) in ["Menu bar", "Overview", "General"].into_iter().enumerate() {
+    for (i, title) in [tr("Menu bar"), tr("Overview"), tr("General")]
+        .into_iter()
+        .enumerate()
+    {
         let active = a.tab == i as u8;
         tabs = tabs.push(
             button(
@@ -1520,13 +1558,36 @@ fn tabs(a: &App, p: Ink) -> El<'static> {
 }
 fn settings(a: &App, p: Ink) -> El<'static> {
     let mut col = column![
-        section(p, "Appearance"),
+        section(p, tr("Language")),
+        wrap(
+            p,
+            picker(
+                p,
+                i18n::preference(&a.config.appearance.language),
+                [
+                    (tr("System"), "system"),
+                    ("简体中文", "zh-CN"),
+                    ("English", "en")
+                ],
+                Msg::Language
+            )
+        ),
+        section(p, tr("Appearance")),
         wrap(
             p,
             column![
-                theme_picker(p, a.config.appearance.light),
+                picker(
+                    p,
+                    a.config.appearance.light,
+                    [
+                        (tr("System"), None),
+                        (tr("Light"), Some(true)),
+                        (tr("Dark"), Some(false))
+                    ],
+                    Msg::SelectTheme
+                ),
                 setting(
-                    "Reduce transparency",
+                    tr("Reduce transparency"),
                     p,
                     a.config.appearance.reduce_transparency,
                     Msg::Menu("solid".into())
@@ -1535,7 +1596,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             .spacing(7)
         ),
         accounts::list(a, p),
-        section(p, "Notifications")
+        section(p, tr("Notifications"))
     ]
     .spacing(10);
     let mut notices = Column::new().spacing(8);
@@ -1545,9 +1606,9 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         ("vram", "VRAM", a.config.vram_alert),
     ] {
         if key=="vram" && !a.data.get(GPU).is_some_and(|s|s.cards.iter().any(|c|matches!(c,Card::ProgressBar{label,total,..} if label.ends_with(" VRAM")&& *total>0.))){
-        notices=notices.push(text("Dedicated VRAM · unavailable").size(12).color(p.sub));continue;
+        notices=notices.push(text(tr("Dedicated VRAM · unavailable")).size(12).color(p.sub));continue;
         }
-        let mut controls = row![text(title).width(Fill).size(14).color(p.fg)]
+        let mut controls = row![text(tr(title)).width(Fill).size(14).color(p.fg)]
             .align_y(Alignment::Center)
             .height(28)
             .spacing(8);
@@ -1588,7 +1649,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         }
         notices = notices.push(controls.push(switch(p, level.is_some(), Msg::Menu(key.into()))))
     }
-    col = col.push(wrap(p, notices)).push(section(p, "Monitors"));
+    col = col.push(wrap(p, notices)).push(section(p, tr("Monitors")));
     let mut monitors = Column::new().spacing(7);
     for key in ids(a) {
         if a.config.sources.iter().any(|s| {
@@ -1600,7 +1661,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         if subscriptions::matches_id(&key) && a.senders.contains_key(&key) {
             monitors = monitors.push(
                 row![
-                    button(text(format!("{} · Source", name(&key))).size(13))
+                    button(text(msg("{} · Source", &[&name(&key)])).size(13))
                         .style(button::text)
                         .on_press(Msg::Detail(Some(key.clone()))),
                     Space::with_width(Fill),
@@ -1631,11 +1692,11 @@ fn settings(a: &App, p: Ink) -> El<'static> {
     let mut menu = column![
         container(tray::preview(
             if a.config.tray.is_empty() {
-                "Icon only".into()
+                tr("Icon only").into()
             } else if preview.is_empty() && omitted > 0 {
-                "Icon only · limited space".into()
+                tr("Icon only · limited space").into()
             } else if preview.is_empty() {
-                "Waiting for data".into()
+                tr("Waiting for data").into()
             } else {
                 preview.clone()
             },
@@ -1648,7 +1709,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             border: border::rounded(8),
             ..Default::default()
         }),
-        setting("Mini charts", p, a.config.tray_graphs, Msg::Graphs)
+        setting(tr("Mini charts"), p, a.config.tray_graphs, Msg::Graphs)
     ]
     .spacing(2);
     let mut selected_rows = Column::new().spacing(3);
@@ -1699,13 +1760,13 @@ fn settings(a: &App, p: Ink) -> El<'static> {
                 "{} · {}",
                 name(source(&key)),
                 if key.starts_with("@week:") {
-                    "Weekly"
+                    tr("Weekly")
                 } else {
-                    "5h"
+                    tr("5h")
                 }
             )
         } else if key.starts_with("ai-proxy/") {
-            format!("{} · Balance", name(&key))
+            msg("{} · Balance", &[&name(&key)])
         } else {
             name(&key)
         };
@@ -1714,9 +1775,9 @@ fn settings(a: &App, p: Ink) -> El<'static> {
                 "{} · {}",
                 alias(&a.config, n, 14),
                 if key.starts_with("@today:") {
-                    "Today"
+                    tr("Today")
                 } else {
-                    "Balance"
+                    tr("Balance")
                 }
             )
         } else {
@@ -1724,7 +1785,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         };
         let c = if enabled { p.fg } else { alpha(p.sub, 0.72) };
         let mark = if selected {
-            "Remove"
+            tr("Remove")
         } else if enabled {
             "+"
         } else {
@@ -1740,7 +1801,6 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             _ => p.icon(Icon::Wallet, p.sub, 16.),
         };
         let label = text(short_name(&label, if selected { 19 } else { 26 }))
-            .shaping(text::Shaping::Advanced)
             .size(13)
             .width(Fill)
             .color(c);
@@ -1790,11 +1850,17 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             selected_rows = selected_rows.push(
                 row![
                     item,
-                    action(p, Icon::Up, "Move earlier", (i > 0).then_some(up), false),
+                    action(
+                        p,
+                        Icon::Up,
+                        tr("Move earlier"),
+                        (i > 0).then_some(up),
+                        false
+                    ),
                     action(
                         p,
                         Icon::Down,
-                        "Move later",
+                        tr("Move later"),
                         (i + 1 < a.config.tray.len()).then_some(down),
                         false
                     )
@@ -1808,9 +1874,12 @@ fn settings(a: &App, p: Ink) -> El<'static> {
     if a.tab == 0 {
         if omitted > 0 {
             menu = menu.push(
-                text(format!("{omitted} more · All pinned readings below"))
-                    .size(12)
-                    .color(p.sub),
+                text(msg(
+                    "{} more · All pinned readings below",
+                    &[&omitted.to_string()],
+                ))
+                .size(12)
+                .color(p.sub),
             )
         }
         if !a.config.tray.is_empty() {
@@ -1818,18 +1887,18 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         }
         if !has_choices {
             return col
-                .push(section(p, "Menu bar preview"))
+                .push(section(p, tr("Menu bar preview")))
                 .push(wrap(p, menu))
                 .into();
         }
         return col
-            .push(section(p, "Menu bar preview"))
+            .push(section(p, tr("Menu bar preview")))
             .push(wrap(p, menu))
-            .push(section(p, "Available readings"))
+            .push(section(p, tr("Available readings")))
             .push(wrap(p, choices))
             .into();
     }
-    let col = col.push(section(p, "Show and reorder metrics"));
+    let col = col.push(section(p, tr("Show and reorder metrics")));
     let mut order = Column::new().spacing(4);
     let keys = ordered(a);
     let count = keys.len();
@@ -1837,21 +1906,20 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         order = order.push(
             row![
                 text(alias(&a.config, &name(&k), 15))
-                    .shaping(text::Shaping::Advanced)
                     .width(Fill)
                     .size(13)
                     .color(p.fg),
                 action(
                     p,
                     Icon::Up,
-                    "Move up",
+                    tr("Move up"),
                     (index > 0).then(|| Msg::MoveRow(k.clone(), false)),
                     false
                 ),
                 action(
                     p,
                     Icon::Down,
-                    "Move down",
+                    tr("Move down"),
                     (index + 1 < count).then(|| Msg::MoveRow(k.clone(), true)),
                     false
                 ),
@@ -1868,7 +1936,7 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
         return subscriptions::detail(a, p, k);
     }
     let Some(s) = a.data.get(source(k)) else {
-        return text("Monitor unavailable").color(p.sub).into();
+        return text(tr("Monitor unavailable")).color(p.sub).into();
     };
     let mut col = Column::new().spacing(7);
     match k {
@@ -1893,13 +1961,13 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
                 let c = [p.cyan, p.orange][i];
                 let title = row![
                     p.icon([Icon::Down, Icon::Up][i], c, 17.),
-                    text(["Download", "Upload"][i])
+                    text([tr("Download"), tr("Upload")][i])
                         .size(13)
                         .color(p.sub)
                         .width(Fill),
                     text(
                         pts.last()
-                            .map_or_else(|| "Waiting for data".into(), |v| rate(*v, false))
+                            .map_or_else(|| tr("Waiting for data").into(), |v| rate(*v, false))
                     )
                     .size(if pts.is_empty() { 13 } else { 19 })
                     .font(bold())
@@ -1933,7 +2001,10 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
                 }
             }
             if empty {
-                col = col.push(wrap(p, text("Capacity unavailable").size(13).color(p.sub)))
+                col = col.push(wrap(
+                    p,
+                    text(tr("Capacity unavailable")).size(13).color(p.sub),
+                ))
             }
         }
         _ => col = col.push(generic(p, s, true, &a.config)),
@@ -1946,9 +2017,9 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
                 row![
                     p.icon(Icon::Pin, c, 16.),
                     text(if on {
-                        "Unpin from menu bar"
+                        tr("Unpin from menu bar")
                     } else {
-                        "Pin to menu bar"
+                        tr("Pin to menu bar")
                     })
                     .size(12)
                     .font(bold())
@@ -1981,12 +2052,12 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     let sub = a.settings || a.detail.is_some();
     let title = if let Some(d) = a.editor.as_ref().filter(|_| a.editing) {
         if d.before.is_some() {
-            "Edit account".into()
+            tr("Edit account").into()
         } else {
-            "Add account".into()
+            tr("Add account").into()
         }
     } else if a.settings {
-        "Settings".into()
+        tr("Settings").into()
     } else if let Some(k) = &a.detail {
         detail_title(&a.config, &name(k), a.panel_limit.width)
     } else {
@@ -1999,9 +2070,9 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
                 p,
                 Icon::Back,
                 if a.editing {
-                    "Cancel"
+                    tr("Cancel")
                 } else {
-                    "Back to overview"
+                    tr("Back to overview")
                 },
                 Some(if a.editing || choosing {
                     Msg::Account(account::Event::Cancel)
@@ -2013,12 +2084,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
         } else {
             p.icon(Icon::Pulse, p.cyan, 21.)
         },
-        text(title)
-            .shaping(text::Shaping::Advanced)
-            .font(bold())
-            .size(15)
-            .width(Fill)
-            .color(p.fg)
+        text(title).font(bold()).size(15).width(Fill).color(p.fg)
     ]
     .align_y(Alignment::Center)
     .spacing(7);
@@ -2030,7 +2096,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
         if hidden > 0 {
             header = header.push(
                 button(
-                    text(format!("+{hidden} more"))
+                    text(msg("+{} more", &[&hidden.to_string()]))
                         .font(bold())
                         .size(12)
                         .color(p.link),
@@ -2062,9 +2128,9 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
                 p,
                 if sent { Icon::Done } else { Icon::Refresh },
                 if sent {
-                    "Refresh requested"
+                    tr("Refresh requested")
                 } else {
-                    "Refresh all"
+                    tr("Refresh all")
                 },
                 Some(Msg::Menu("refresh".into())),
                 sent,
@@ -2072,7 +2138,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
             .push(action(
                 p,
                 Icon::Gear,
-                "Settings",
+                tr("Settings"),
                 Some(Msg::Menu("settings".into())),
                 false,
             ))
@@ -2087,9 +2153,9 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     if a.error || a.save_error {
         content = content.push(
             text(if a.error {
-                "Invalid configuration · using last valid settings"
+                tr("Invalid configuration · using last valid settings")
             } else {
-                "Could not save settings. Check file permissions."
+                tr("Could not save settings. Check file permissions.")
             })
             .size(12)
             .color(p.warn),

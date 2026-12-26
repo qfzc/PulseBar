@@ -32,7 +32,10 @@ pub fn status_event(tray: &tray_icon::TrayIcon, right: bool) -> bool {
             return false;
         }
         let target: *mut AnyObject = msg_send![button, target];
-        if target.is_null() || (*target).class().name().to_bytes() != b"PulseBarStatusTarget" {
+        if target.is_null()
+            || (*target).class()
+                != <super::status_button::PulseBarStatusTarget as objc2::ClassType>::class()
+        {
             return false;
         }
         mark("hit");

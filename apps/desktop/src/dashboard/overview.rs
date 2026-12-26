@@ -15,7 +15,11 @@ pub(super) fn pin(a: &App, p: Ink, key: &str) -> El<'static> {
     action(
         p,
         Icon::Pin,
-        if on { "Unpin" } else { "Pin to menu bar" },
+        if on {
+            tr("Unpin")
+        } else {
+            tr("Pin to menu bar")
+        },
         Some(Msg::Tray(key.into())),
         on,
     )
@@ -164,7 +168,7 @@ fn disk(a: &App, p: Ink) -> El<'static> {
         container(
             row![
                 p.icon(Icon::Disk, p.sub, 16.),
-                text("Disk used").size(12),
+                text(tr("Disk used")).size(12),
                 graphic(Meter(n, load_color(p, n * 100., p.green), p.line))
                     .height(4.5)
                     .width(Fill),
@@ -221,7 +225,7 @@ fn system<'a>(a: &'a App, p: Ink, keys: &[String]) -> El<'a> {
     }
     if let Some((u, t, unit)) = shared(a) {
         body = body.push(clickable(
-            container(capacity(p, "Shared memory", u, t, unit)).padding([6, 12]),
+            container(capacity(p, "Shared memory", u, t, unit, true)).padding([6, 12]),
             GPU,
             p,
         ))
@@ -280,12 +284,12 @@ pub(super) fn overview(a: &App, p: Ink) -> El<'_> {
             widget::column![
                 p.icon(Icon::Pulse, p.cyan, 32.),
                 text(if a.senders.is_empty() {
-                    "No monitors enabled"
+                    tr("No monitors enabled")
                 } else {
-                    "No visible metrics"
+                    tr("No visible metrics")
                 })
                 .size(15),
-                button("Open settings")
+                button(text(tr("Open settings")))
                     .on_press(Msg::Menu("settings".into()))
                     .style(button::text)
             ]
@@ -310,8 +314,7 @@ pub(super) fn overview(a: &App, p: Ink) -> El<'_> {
                         clickable(content, key, p)
                     }
                 } else {
-                    text(format!("{} · Collecting…", name(key)))
-                        .shaping(text::Shaping::Advanced)
+                    text(msg("{} · Collecting…", &[&name(key)]))
                         .size(13)
                         .color(p.sub)
                         .into()

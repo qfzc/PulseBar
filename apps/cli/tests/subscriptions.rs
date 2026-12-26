@@ -8,9 +8,16 @@ fn stub(dir: &Path, name: &str, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 fn run(dir: &Path, disabled: &str, json: bool) -> String {
+    localized(dir, disabled, json, "en")
+}
+fn localized(dir: &Path, disabled: &str, json: bool, language: &str) -> String {
     fs::write(
         dir.join("config.toml"),
-        format!(r#"disabled=["sys-core","gpu-local","antigravity-subscription",{disabled}]"#),
+        format!(
+            r#"disabled=["sys-core","gpu-local","antigravity-subscription",{disabled}]
+[appearance]
+language="{language}""#
+        ),
     )
     .unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pulsebar"));
@@ -87,6 +94,20 @@ esac
             && table.contains("2100000000")
             && !table.contains("Claude")
     );
+    let table = localized(d, r#""claude-subscription""#, false, "zh-CN");
+    assert!(
+        table.contains("已用 21.00%，剩余 79.00%")
+            && table.contains("5 小时")
+            && table.contains("每周"),
+        "{table}"
+    );
+    let data: Value =
+        serde_json::from_str(&localized(d, r#""claude-subscription""#, true, "zh-CN")).unwrap();
+    assert_eq!(
+        data[0]["subscription"]["five_hour"]["remaining_percent"],
+        79.
+    );
+    assert_eq!(data[0]["id"], "codex-subscription");
 }
 #[test]
 fn errors_redacted_and_legacy_files_ignored() {
@@ -316,7 +337,7 @@ fn agy_scoped_profiles_and_safe_errors() {
     fs::create_dir_all(b.join(".gemini/antigravity-cli")).unwrap();
     fs::write(
         d.join("config.toml"),
-        "disabled=['sys-core','gpu-local','codex-subscription','claude-subscription']",
+        "disabled=['sys-core','gpu-local','codex-subscription','claude-subscription']\n[appearance]\nlanguage='en'",
     )
     .unwrap();
     stub(
@@ -409,4 +430,32 @@ esac"#,
     assert!(!d.join("calls").exists());
     assert_eq!(query("")[0]["subscription"]["error"], "unsupported_version");
     assert_eq!(fs::read_to_string(d.join("calls")).unwrap(), "--help\n");
+}
+
+#[test]
+fn language_changes_only_human_output() {
+    let root = tempfile::tempdir().unwrap();
+    let d = root.path();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pulsebar"))
+            .env_clear()
+            .env("PULSEBAR_HOME", d)
+            .env("HOME", d)
+            .env("PATH", d)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (lang, help, empty) in [
+        ("zh_CN.UTF-8", "用法", "没有启用的监控项目"),
+        ("en", "Usage", "No active monitors"),
+        ("xx", "Usage", "No active monitors"),
+    ] {
+        fs::write(d.join("config.toml"),format!("disabled=['sys-core','gpu-local','claude-subscription','codex-subscription','antigravity-subscription','antigravity-subscription-b']\n[appearance]\nlanguage='{lang}'")).unwrap();
+        assert!(run(&["--help"]).contains(help));
+        assert_eq!(run(&["status"]).trim(), empty);
+        assert_eq!(run(&["status", "--json"]).trim(), "[]");
+    }
 }

@@ -74,9 +74,12 @@ impl Alerts {
             if if low { value <= v } else { value >= v } {
                 if self.0.insert(k, value).is_none() {
                     notices.push(if low {
-                        format!("{} · Low balance", s.name)
+                        pulsebar_core::i18n::msg("{} · Low balance", &[&s.name])
                     } else {
-                        format!("{label} reached {v}%")
+                        pulsebar_core::i18n::msg(
+                            "{} reached {}%",
+                            &[pulsebar_core::i18n::tr(label), &v.to_string()],
+                        )
                     })
                 }
             } else {

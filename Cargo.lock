@@ -3446,6 +3446,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sys-locale",
  "tempfile",
  "tokio",
  "toml",

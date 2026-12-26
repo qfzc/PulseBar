@@ -12,40 +12,43 @@ pub(super) fn now() -> i64 {
 }
 fn local(t: i64) -> String {
     if !(1..=253402300799).contains(&t) {
-        return "Unknown".into();
+        return tr("Unknown").into();
     }
     let time = t as libc::time_t;
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
         #[cfg(unix)]
         if libc::localtime_r(&time, &mut tm).is_null() {
-            return "Unknown".into();
+            return tr("Unknown").into();
         }
         #[cfg(windows)]
         if libc::localtime_s(&mut tm, &time) != 0 {
-            return "Unknown".into();
+            return tr("Unknown").into();
         }
-        format!(
-            "{:02}/{:02} {:02}:{:02}:{:02}",
-            tm.tm_mon + 1,
-            tm.tm_mday,
-            tm.tm_hour,
-            tm.tm_min,
-            tm.tm_sec
+        msg(
+            "{}/{} {}",
+            &[
+                &format!("{:02}", tm.tm_mon + 1),
+                &format!("{:02}", tm.tm_mday),
+                &format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec),
+            ],
         )
     }
 }
 fn countdown(seconds: i64) -> String {
     if seconds <= 0 {
-        return "Expired".into();
+        return tr("Expired").into();
     }
     let m = seconds.saturating_add(59) / 60;
     if m >= 1440 {
-        format!("{}d {}h", m / 1440, m % 1440 / 60)
+        msg(
+            "{}d {}h",
+            &[&(m / 1440).to_string(), &(m % 1440 / 60).to_string()],
+        )
     } else if m >= 60 {
-        format!("{}h {}m", m / 60, m % 60)
+        msg("{}h {}m", &[&(m / 60).to_string(), &(m % 60).to_string()])
     } else {
-        format!("{m}m")
+        msg("{}m", &[&m.to_string()])
     }
 }
 pub(super) fn pct(v: f64) -> String {
@@ -115,35 +118,7 @@ pub(super) fn title(key: &str, s: &Snapshot, graph: bool) -> String {
     };
     format!("{label} {: >4}{bar}", pct(v))
 }
-pub(super) fn issue(code: &str) -> &'static str {
-    match code {
-        "control_not_available" => "CLI reports limits unavailable",
-        "control_empty" => "CLI returned no plan windows",
-        "control_unauthorized" => "CLI access denied · Check sign-in",
-        "control_sandbox" => "Cannot isolate the usage check",
-        "control_unsupported" => "CLI usage protocol not supported",
-        "control_unavailable" => "Usage check failed · Retry later",
-        "token_login" => "Token login · Subscription unverified",
-        "api_billing" => "API billing · Plan limits unavailable",
-        "alternate_provider" => "External provider · Check CLI login",
-        "unsupported_auth" => "Unknown login · Check CLI account",
-        "invalid_agy_home" => "Check the separate agy home for B",
-        "invalid_profile" => "Select an existing Claude Code settings folder",
-        "profile_storage" => "Cannot access the saved profile selection",
-        "pty_unavailable" => "Interactive CLI unavailable on this system",
-        "no_subscription" => "No limits shared · Check CLI login",
-        "login_required" => "Sign in to the CLI, then refresh",
-        "auth_unavailable" => "Check CLI sign-in, then refresh",
-        "cli_missing" => "Install the official CLI, then refresh",
-        "unsupported_version" => "Update the CLI, then refresh",
-        "rate_limited" => "Rate limited · Retrying automatically",
-        "trust_required" => "Open the CLI and check its setup",
-        "no_current_windows" => "No current limits · Refresh later",
-        "expired" => "Sample expired · Refreshing",
-        "timeout" => "CLI timed out · Retry later",
-        _ => "Limits unavailable · Check CLI and retry",
-    }
-}
+pub(super) use pulsebar_plugins_ai::subscriptions::issue;
 // Keys remain the plugin's original keys for tray persistence.
 #[derive(Default)]
 struct Group<'a> {
@@ -204,7 +179,7 @@ fn quota_color(p: Ink, left: f64) -> Color {
 }
 fn usage(w: &Window, include_counts: bool) -> String {
     if w.count_only() {
-        format!("{} left", w.count_label().unwrap())
+        msg("{} left", &[&w.count_label().unwrap()])
     } else {
         let n = w.used_percent;
         let label = if n > 0. && n < 0.01 {
@@ -220,16 +195,16 @@ fn usage(w: &Window, include_counts: bool) -> String {
             )
         };
         match w.count_label().filter(|_| include_counts) {
-            Some(count) => format!("{count} left · {label} used"),
-            None => format!("{label} used"),
+            Some(count) => msg("{} left · {} used", &[&count, &label]),
+            None => msg("{} used", &[&label]),
         }
     }
 }
 fn info(w: &Window) -> String {
     let used = usage(w, true);
     let reset = w.resets_at.map_or_else(
-        || "Reset not reported".into(),
-        |t| format!("Resets {}", local(t)),
+        || tr("Reset not reported").into(),
+        |t| msg("Resets {}", &[&local(t)]),
     );
     format!("{used}  ·  {reset}")
 }
@@ -274,7 +249,7 @@ fn cell_value(p: Ink, r: &Reading, w: Option<&Window>, clock: i64) -> El<'static
             .into();
     };
     if !current(r, w, clock) {
-        return text("Expired")
+        return text(tr("Expired"))
             .size(12)
             .color(p.sub)
             .width(Fill)
@@ -341,10 +316,10 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
     let clock = now();
     let width = label_width(a);
     let header = row![
-        text("Quota left").width(width).size(12),
-        text("5 hours").width(Fill).size(12).center(),
+        text(tr("Quota left")).width(width).size(12),
+        text(tr("5 hours")).width(Fill).size(12).center(),
         Space::with_width(14),
-        text("Weekly").width(Fill).size(12).center()
+        text(tr("Weekly")).width(Fill).size(12).center()
     ]
     .align_y(Alignment::Center);
     let mut body = widget::column![
@@ -386,10 +361,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                                 p.line,
                                 17.
                             ),
-                            text(short_name(&model(g.name), 11))
-                                .size(12)
-                                .shaping(text::Shaping::Advanced)
-                                .color(p.sub)
+                            text(short_name(&model(g.name), 11)).size(12).color(p.sub)
                         ]
                         .spacing(7)
                         .align_y(Alignment::Center)
@@ -421,7 +393,6 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                         container(
                             row![
                                 text(short_name(&compact(k), 17))
-                                    .shaping(text::Shaping::Advanced)
                                     .color(p.sub)
                                     .size(12)
                                     .width(Fill),
@@ -434,11 +405,11 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                 }
             }
         } else {
-            let message = r.as_ref().map_or("Checking limits…", |r| {
-                r.error.as_deref().map_or("No limits reported", issue)
+            let message = r.as_ref().map_or(tr("Checking limits…"), |r| {
+                r.error.as_deref().map_or(tr("No limits reported"), issue)
             });
             section = section.push(container(title).center_y(29)).push(
-                container(text(message).size(12).color(p.sub))
+                container(text(tr(message)).size(12).color(p.sub))
                     .padding(iced::Padding::default().bottom(6)),
             );
         }
@@ -489,7 +460,7 @@ pub(super) fn next(a: &App, keys: &[String]) -> Option<(i64, String)> {
                         compact(label)
                     )
                 } else {
-                    format!("{} · {label}", name(id))
+                    format!("{} · {}", name(id), tr(label))
                 };
                 next = Some((t, label))
             }
@@ -517,14 +488,14 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         let label = if matches!(id.as_str(), AGY | AGY_B) {
             pin_label(&pin_key(id, key)?)
         } else {
-            format!("{} · {key}", name(id))
+            format!("{} · {}", name(id), tr(key))
         };
         let (used, reset) = match window {
-            None => ("Window not reported".to_owned(), None),
-            Some(w) if !current(&r, w, now()) => ("Expired · Refresh".to_owned(), None),
+            None => (tr("Window not reported").to_owned(), None),
+            Some(w) if !current(&r, w, now()) => (tr("Expired · Refresh").to_owned(), None),
             Some(w) => (
                 usage(w, false),
-                Some(w.resets_at.map_or_else(|| "Not reported".into(), local)),
+                Some(w.resets_at.map_or_else(|| tr("Not reported").into(), local)),
             ),
         };
         let left = widget::column![
@@ -533,7 +504,6 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
                 if a.panel_limit.width < 340. { 18 } else { 20 }
             ))
             .font(bold())
-            .shaping(text::Shaping::Advanced)
             .size(12),
             text(used).color(p.sub).size(12)
         ]
@@ -542,7 +512,7 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         if let Some(reset) = reset {
             line = line.push(
                 widget::column![
-                    text("Resets · local").color(p.sub).size(12),
+                    text(tr("Resets · local")).color(p.sub).size(12),
                     text(reset).size(12)
                 ]
                 .align_x(Alignment::End),
@@ -566,9 +536,9 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         return Some(
             container(
                 text(if available {
-                    "Hover a window for usage and reset details"
+                    tr("Hover a window for usage and reset details")
                 } else {
-                    "Select a provider to check its source"
+                    tr("Select a provider to check its source")
                 })
                 .color(p.sub)
                 .size(12),
@@ -579,19 +549,20 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         );
     };
     let time = if a.senders.contains_key(CPU) || a.senders.contains_key(GPU) {
-        format!("in {}", countdown(t - now()))
+        msg("in {}", &[&countdown(t - now())])
     } else {
         // With only subscription monitors the next sample may be minutes away.
-        local(t).chars().take(11).collect()
+        local(t)
+            .rsplit_once(':')
+            .map_or_else(|| tr("Unknown").into(), |(short, _)| short.to_owned())
     };
     let line = row![
         p.icon(Icon::Clock, p.sub, 15.),
-        text("Next reset").size(12).color(p.sub),
+        text(tr("Next reset")).size(12).color(p.sub),
         text(short_name(
             &label,
             if a.panel_limit.width < 340. { 15 } else { 19 }
         ))
-        .shaping(text::Shaping::Advanced)
         .size(12)
         .font(bold())
         .center()
@@ -632,12 +603,14 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
     let mut body = Column::new().spacing(8);
     if let Some(r) = a.data.get(id).and_then(reading) {
         if let Some(code) = r.error.as_deref() {
-            body = body.push(wrap(p, text(issue(code)).size(13).color(p.sub)));
+            body = body.push(wrap(p, text(tr(issue(code))).size(13).color(p.sub)));
             if code == "token_login" || code.starts_with("control_") {
                 body = body.push(
-                    text("Check /usage in Claude Code or choose a signed-in profile.")
-                        .size(12)
-                        .color(p.sub),
+                    text(tr(
+                        "Check /usage in Claude Code or choose a signed-in profile.",
+                    ))
+                    .size(12)
+                    .color(p.sub),
                 )
             }
         } else {
@@ -651,12 +624,8 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                 let mut card = widget::column![
                     row![
                         symbol(p, id),
-                        text(title)
-                            .size(14)
-                            .font(bold())
-                            .shaping(text::Shaping::Advanced)
-                            .width(Fill),
-                        text("Remaining").size(12).color(p.sub)
+                        text(title).size(14).font(bold()).width(Fill),
+                        text(tr("Remaining")).size(12).color(p.sub)
                     ]
                     .spacing(7)
                     .align_y(Alignment::Center)
@@ -666,10 +635,10 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                         card = card.push(divider(p))
                     }
                     let label = match key.rsplit_once(" · ").map_or(key, |(_, k)| k) {
-                        "5h" => "5 hours",
-                        "7d" => "Weekly",
-                        other if !key.contains(" · ") && other.len() > 8 => "Pool",
-                        other => other,
+                        "5h" => tr("5 hours"),
+                        "7d" => tr("Weekly"),
+                        other if !key.contains(" · ") && other.len() > 8 => tr("Pool"),
+                        other => tr(other),
                     };
                     let mut line = row![text(label.to_owned()).size(13).width(68)]
                         .align_y(Alignment::Center)
@@ -708,8 +677,10 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                         );
                     } else {
                         card = card.push(
-                            container(line.push(text("Expired · Refresh").color(p.sub).size(12)))
-                                .center_y(55),
+                            container(
+                                line.push(text(tr("Expired · Refresh")).color(p.sub).size(12)),
+                            )
+                            .center_y(55),
                         )
                     }
                 }
@@ -718,11 +689,11 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
         }
         let source = match r.source.as_str() {
             "agy-usage" => "Antigravity CLI",
-            "claude-profile" => "Claude Code · selected profile",
+            "claude-profile" => tr("Claude Code · selected profile"),
             "claude-control" => "Claude Code · get_usage",
-            "claude-usage" => "Claude Code · direct CLI",
-            "codex-app-server" => "Codex · direct CLI",
-            _ => "Local source",
+            "claude-usage" => tr("Claude Code · direct CLI"),
+            "codex-app-server" => tr("Codex · direct CLI"),
+            _ => tr("Local source"),
         };
         let plan = r
             .plan
@@ -733,7 +704,7 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             p,
             widget::column![
                 row![
-                    text("Source").size(12).color(p.sub).width(66),
+                    text(tr("Source")).size(12).color(p.sub).width(66),
                     text(format!("{source}{plan}"))
                         .font(bold())
                         .size(12)
@@ -742,9 +713,9 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                 ],
                 row![
                     text(if r.error.is_some() {
-                        "Last check"
+                        tr("Last check")
                     } else {
-                        "Updated"
+                        tr("Updated")
                     })
                     .color(p.sub)
                     .size(12)
@@ -755,13 +726,17 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             .spacing(6),
         ))
     } else {
-        body = body.push(wrap(p, text("Checking limits…").color(p.sub).size(13)))
+        body = body.push(wrap(p, text(tr("Checking limits…")).color(p.sub).size(13)))
     }
     let busy = a.checking.contains(id) || !a.data.contains_key(id);
     let waiting = a.connection.waiting(id);
     let mut actions = row![accounts::chip(
         p,
-        if busy { "Checking…" } else { "Refresh" },
+        if busy {
+            tr("Checking…")
+        } else {
+            tr("Refresh")
+        },
         (!busy && waiting.is_none()).then(|| Msg::Action(id.into(), String::new())),
         false
     )]
@@ -777,9 +752,9 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             + d;
         let time = local((due.as_millis().div_ceil(1000)) as i64);
         actions = actions.push(
-            text(format!(
+            text(msg(
                 "After {}",
-                time.split_whitespace().last().unwrap_or("—")
+                &[time.split_whitespace().last().unwrap_or("—")],
             ))
             .size(12)
             .color(p.sub),

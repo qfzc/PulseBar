@@ -9,7 +9,7 @@ if let pid = Int(CommandLine.arguments[1]) {
     for w in windows where w["kCGWindowOwnerPID"] as? Int == pid {
         guard let box = w["kCGWindowBounds"] as? [String: Double],
               let height = box["Height"], let width = box["Width"],
-              (menu ? ((w["kCGWindowLayer"] as? Int ?? 0) >= 100 && (60...300).contains(height) && (110...420).contains(width)) : ((179...481).contains(height) && [352.0,344,320,360].contains {abs(width-$0)<=1})),
+              (menu ? ((w["kCGWindowLayer"] as? Int ?? 0) >= 100 && (60...300).contains(height) && (70...420).contains(width)) : ((179...481).contains(height) && [352.0,344,320,360].contains {abs(width-$0)<=1})),
               let number = w["kCGWindowNumber"] as? Int else { continue }
         print(number)
         exit(0)

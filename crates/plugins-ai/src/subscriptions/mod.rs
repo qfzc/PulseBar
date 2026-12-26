@@ -551,3 +551,33 @@ fn invalid_codex_times_only_discard_the_bad_slot() {
         assert_eq!(r.seven_day.unwrap().resets_at, None);
     }
 }
+
+pub fn issue(code: &str) -> &'static str {
+    match code {
+        "control_not_available" => "CLI reports limits unavailable",
+        "control_empty" => "CLI returned no plan windows",
+        "control_unauthorized" => "CLI access denied · Check sign-in",
+        "control_sandbox" => "Cannot isolate the usage check",
+        "control_unsupported" => "CLI usage protocol not supported",
+        "control_unavailable" => "Usage check failed · Retry later",
+        "token_login" => "Token login · Subscription unverified",
+        "api_billing" => "API billing · Plan limits unavailable",
+        "alternate_provider" => "External provider · Check CLI login",
+        "unsupported_auth" => "Unknown login · Check CLI account",
+        "invalid_agy_home" => "Check the separate agy home for B",
+        "invalid_profile" => "Select an existing Claude Code settings folder",
+        "profile_storage" => "Cannot access the saved profile selection",
+        "pty_unavailable" => "Interactive CLI unavailable on this system",
+        "no_subscription" => "No limits shared · Check CLI login",
+        "login_required" => "Sign in to the CLI, then refresh",
+        "auth_unavailable" => "Check CLI sign-in, then refresh",
+        "cli_missing" => "Install the official CLI, then refresh",
+        "unsupported_version" => "Update the CLI, then refresh",
+        "rate_limited" => "Rate limited · Retrying automatically",
+        "trust_required" => "Open the CLI and check its setup",
+        "no_current_windows" => "No current limits · Refresh later",
+        "expired" => "Sample expired · Refreshing",
+        "timeout" => "CLI timed out · Retry later",
+        _ => "Limits unavailable · Check CLI and retry",
+    }
+}

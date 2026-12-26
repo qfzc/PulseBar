@@ -28,7 +28,7 @@ pub(super) fn value(a: &App, key: &str) -> String {
         NET => rates(s)
             .map(|[d, u]| format!("↓{} ↑{}", rate(d, true), rate(u, true)))
             .unwrap_or_else(|| "—".into()),
-        MEM | DISK => bar(s, &name(key))
+        MEM | DISK => bar(s, capacity_key(key))
             .filter(|(_, t, _)| *t > 0.)
             .map_or_else(|| "—".into(), |(u, t, _)| format!("{:.0}%", 100. * u / t)),
         CPU | GPU => s
@@ -63,7 +63,7 @@ fn label(key: &str) -> String {
             }
         ),
         _ if key == MEM => "RAM".into(),
-        _ if key.starts_with("@today:") => format!("{} day", short_name(&name(source(key)), 6)),
+        _ if key.starts_with("@today:") => msg("{} day", &[&short_name(&name(source(key)), 6)]),
         _ => short_name(&name(key), 9),
     }
 }
@@ -100,9 +100,8 @@ fn pad(s: &mut String, width: usize) {
 // title align the second line with the first, including the network arrows.
 pub(super) fn preview(title: String, p: Ink) -> El<'static> {
     let title = text(title)
-        .wrapping(text::Wrapping::None)
+        .wrapping(iced::widget::text::Wrapping::None)
         .color(p.fg)
-        .shaping(text::Shaping::Advanced)
         .font(Font::MONOSPACE)
         .size(12);
     let viewport = scrollable(title)

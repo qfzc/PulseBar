@@ -104,7 +104,7 @@ target/release/pulsebar-desktop --show
 cargo run --release -p pulsebar-cli -- status --json
 ```
 
-Omit `--show` to start hidden. The interface is in English. [MIT license](LICENSE).
+Omit `--show` to start hidden. [MIT license](LICENSE).
 
 ## Configuration
 
@@ -325,6 +325,26 @@ checks run locally with isolated configuration. See [trial instructions](TRY.md)
 
 See [acceptance notes](ACCEPTANCE.md) for validation steps.
 
+
+## Language (local build)
+
+In **Settings → General → Language**, choose **System**, **简体中文** or **English**.
+The desktop updates the open panel, menu and pinned readings in place. The CLI
+reads the same preference on each invocation. Under the existing `[appearance]`
+table in `config.toml`, set `language = "system"`, `"zh-CN"` or `"en"`.
+Omitting the key follows the system. The explicit choice wins. System mode
+reads the first UI language at startup on macOS (including Finder launches)
+and Windows. On Linux, LANGUAGE takes precedence over LC_ALL, LC_MESSAGES
+and LANG except for the C/POSIX locale. Simplified Chinese includes zh,
+zh-Hans, zh_CN.UTF-8, zh-SG and zh-MY. Other locales fall back to English.
+Restart after changing the OS language. Commands, JSON, IDs, user names,
+model names and external plugin data keep their original representation.
+
+To add a language, extend the paired messages in
+[`messages.in`](crates/core/src/messages.in), keeping the English keys and the
+number and order of `{}` arguments. Extend locale selection and catalogue
+lookup in [i18n.rs](crates/core/src/i18n.rs), add a native language name to the
+General picker, then run `cargo test --workspace` and check both panel widths.
 
 ## Appearance and terminal output
 

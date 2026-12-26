@@ -171,6 +171,7 @@ pub fn start_observed(
 #[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Appearance {
+    pub language: String,
     pub reduce_transparency: bool,
     pub light: Option<bool>,
 }
@@ -540,6 +541,12 @@ impl Config {
             if !doc.contains_key("appearance") {
                 doc["appearance"] = toml_edit::table()
             }
+            if old.appearance.language != new.appearance.language {
+                set_value(
+                    &mut doc["appearance"]["language"],
+                    toml_edit::value(&new.appearance.language),
+                );
+            }
             if old.appearance.light != new.appearance.light {
                 if let Some(light) = new.appearance.light {
                     set_value(&mut doc["appearance"]["light"], toml_edit::value(light));
@@ -799,3 +806,5 @@ fn tray_order_has_no_count_limit() {
     let raw = format!("tray = {:?}", tray);
     assert_eq!(Config::parse(&raw).unwrap().tray, tray);
 }
+
+pub mod i18n;

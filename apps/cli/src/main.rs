@@ -1,10 +1,18 @@
 mod table;
+use pulsebar_core::i18n::{self, msg, tr};
 use pulsebar_core::*;
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--version"] {
         println!("pulsebar {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let config = Config::read();
+    i18n::select(config.as_ref().map_or("", |c| &c.appearance.language));
+    let help = tr("Usage: pulsebar status [--json] | secret set|check REF");
+    if args == ["--help"] || args == ["-h"] {
+        println!("{help}");
         return;
     }
     if let [cmd, op, name] = args.as_slice()
@@ -18,12 +26,15 @@ async fn main() {
                 || std::io::stdin().take(16385).read_to_string(&mut s).is_err()
                 || s.len() > 16384
             {
-                eprintln!("Provide a single secret through a pipe (max 16 KiB)");
+                eprintln!(
+                    "{}",
+                    tr("Provide a single secret through a pipe (max 16 KiB)")
+                );
                 std::process::exit(2)
             }
             let secret = s.trim_end_matches(['\n', '\r']);
             if secret.is_empty() || secret.contains(['\r', '\n']) {
-                eprintln!("Expected one nonempty line");
+                eprintln!("{}", tr("Expected one nonempty line"));
                 std::process::exit(2)
             }
             Some(secret.to_owned())
@@ -31,22 +42,22 @@ async fn main() {
             None
         };
         if let Err(reason) = pulsebar_plugins_ai::credential(name, value.as_deref()) {
-            eprintln!("Credential operation failed. {reason}");
+            eprintln!("{}", msg("Credential operation failed. {}", &[tr(reason)]));
             std::process::exit(1)
         }
-        println!("Credential available");
+        println!("{}", tr("Credential available"));
         return;
     }
     if args != ["status"] && args != ["status", "--json"] {
-        eprintln!("Usage: pulsebar status [--json] | secret set|check REF");
+        eprintln!("{help}");
         std::process::exit(2)
     }
-    let cfg = Config::read().unwrap_or_else(|| {
+    let cfg = config.unwrap_or_else(|| {
         if root().join("config.toml").exists() {
             if args.len() == 2 {
                 println!("{}", serde_json::json!({"error":"invalid_config"}))
             } else {
-                eprintln!("Invalid configuration")
+                eprintln!("{}", tr("Invalid configuration"))
             }
             std::process::exit(2)
         }
@@ -68,7 +79,7 @@ async fn main() {
         let (snapshot, issue) = s.expect("collector failed");
         if let Some(reason) = issue {
             failed = true;
-            eprintln!("Credential operation failed. {reason}")
+            eprintln!("{}", msg("Credential operation failed. {}", &[tr(reason)]))
         }
         data.push(snapshot)
     }

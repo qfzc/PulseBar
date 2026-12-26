@@ -402,7 +402,7 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
     else {
         return chip(
             p,
-            "Choose profile",
+            tr("Choose profile"),
             Some(Msg::Connection(Event::Open(id.into()))),
             true,
         );
@@ -413,24 +413,35 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
     if page.confirming || page.login.is_some() {
         let running = page.login.is_some();
         let mut body=column![
-            text(if running{"Waiting for Claude Code"}else{"Separate Claude sign-in"}).size(15).font(bold()).color(p.fg),
-            text(if running{"Complete sign-in in your browser, then reopen PulseBar. The check stops after 3 minutes."}else{"Open the official Claude Code login in your browser. A new private folder keeps your default login unchanged."}).size(13).color(p.sub),
-            text("PulseBar never asks for a code. Only Use profile changes the selected source.").size(12).color(p.sub)
+            text(if running{tr("Waiting for Claude Code")}else{tr("Separate Claude sign-in")}).size(15).font(bold()).color(p.fg),
+            text(if running{tr("Complete sign-in in your browser, then reopen PulseBar. The check stops after 3 minutes.")}else{tr("Open the official Claude Code login in your browser. A new private folder keeps your default login unchanged.")}).size(13).color(p.sub),
+            text(tr("PulseBar never asks for a code. Only Use profile changes the selected source.")).size(12).color(p.sub)
         ].spacing(10);
-        let cancel = chip(p, "Cancel", Some(Msg::Connection(Event::Stop)), false);
+        let cancel = chip(p, tr("Cancel"), Some(Msg::Connection(Event::Stop)), false);
         body = if running {
             body.push(cancel)
         } else {
-            body.push(row![chip(p, "Open sign-in", action(Event::Login), true), cancel].spacing(7))
+            body.push(
+                row![
+                    chip(p, tr("Open sign-in"), action(Event::Login), true),
+                    cancel
+                ]
+                .spacing(7),
+            )
         };
         return body.into();
     }
     let mut col = column![
-        text("Existing profile").font(bold()).size(13).color(p.fg),
-        text("Choose or drop a trusted Claude Code folder. Preview won’t switch accounts.")
-            .size(12)
-            .color(p.sub),
-        text_input("Absolute folder path", &page.input)
+        text(tr("Existing profile"))
+            .font(bold())
+            .size(13)
+            .color(p.fg),
+        text(tr(
+            "Choose or drop a trusted Claude Code folder. Preview won’t switch accounts."
+        ))
+        .size(12)
+        .color(p.sub),
+        text_input(tr("Absolute folder path"), &page.input)
             .id("profile-path")
             .padding([8, 10])
             .size(13)
@@ -457,7 +468,7 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
     .spacing(9);
     if page.signed_in && page.message.is_none() && page.preview.is_none() {
         col = col.push(
-            text("Signed in. Preview limits to check this profile.")
+            text(tr("Signed in. Preview limits to check this profile."))
                 .size(12)
                 .color(p.cyan),
         );
@@ -470,23 +481,22 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
                 .unwrap_or_else(|| "—".into())
         };
         col = col.push(
-            text(format!(
+            text(msg(
                 "Remaining    5h  {}      7d  {}",
-                show(&r.five_hour),
-                show(&r.seven_day)
+                &[&show(&r.five_hour), &show(&r.seven_day)],
             ))
             .size(13)
             .font(bold())
             .color(p.cyan),
         );
-        chip(p, "Use profile", action(Event::Apply), true)
+        chip(p, tr("Use profile"), action(Event::Apply), true)
     } else {
         chip(
             p,
             if page.busy {
-                "Checking…"
+                tr("Checking…")
             } else {
-                "Preview limits"
+                tr("Preview limits")
             },
             if ready { action(Event::Preview) } else { None },
             true,
@@ -494,43 +504,56 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
     };
     let actions = row![].spacing(6);
     #[cfg(target_os = "macos")]
-    let actions = actions.push(chip(p, "Browse…", action(Event::Browse), !ready));
+    let actions = actions.push(chip(p, tr("Browse…"), action(Event::Browse), !ready));
     col = col.push(actions.push(primary).push(chip(
         p,
-        "Cancel",
+        tr("Cancel"),
         Some(Msg::Connection(Event::Cancel)),
         false,
     )));
     if let Some(m) = page.message {
-        col = col.push(text(m).size(12).color(p.warn))
+        col = col.push(text(tr(m)).size(12).color(p.warn))
     }
     if a.data
         .get(id)
         .and_then(pulsebar_plugins_ai::subscriptions::reading)
         .is_some_and(|r| r.source == "claude-profile")
     {
-        col = col.push(chip(p, "Restore default CLI", action(Event::Native), false));
+        col = col.push(chip(
+            p,
+            tr("Restore default CLI"),
+            action(Event::Native),
+            false,
+        ));
     }
     if page.input.is_empty() {
-        col = col
-            .push(iced::widget::horizontal_rule(1))
-            .push(text("Separate sign-in").size(13).font(bold()).color(p.fg));
+        col = col.push(iced::widget::horizontal_rule(1)).push(
+            text(tr("Separate sign-in"))
+                .size(13)
+                .font(bold())
+                .color(p.fg),
+        );
         #[cfg(target_os = "macos")]
         {
             col = col.push(
                 row![
-                    chip(p, "Sign in…", action(Event::Confirm), true),
-                    chip(p, "Copy command", action(Event::Setup), false)
+                    chip(p, tr("Sign in…"), action(Event::Confirm), true),
+                    chip(p, tr("Copy command"), action(Event::Setup), false)
                 ]
                 .spacing(6),
             );
         }
         #[cfg(not(target_os = "macos"))]
         {
-            col = col.push(chip(p, "Copy setup command", action(Event::Setup), false));
+            col = col.push(chip(
+                p,
+                tr("Copy setup command"),
+                action(Event::Setup),
+                false,
+            ));
         }
     } else if page.copied && page.message.is_none() && page.preview.is_none() {
-        col=col.push(text("Copied. Sign in through Claude Code in Terminal, then preview. PulseBar never asks for your code.").size(12).color(p.sub));
+        col=col.push(text(tr("Copied. Sign in through Claude Code in Terminal, then preview. PulseBar never asks for your code.")).size(12).color(p.sub));
     }
     col.into()
 }

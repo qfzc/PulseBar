@@ -212,6 +212,11 @@ esac"""
         cmd("show")
         cmd("hover 165 22")
         cmd("app-light")
+        if "--i18n" in sys.argv and mode in ("combined", "narrow"):
+            from i18n_review import review
+
+            review(app, log, probe, out, mode, cmd, shot)
+            sys.exit(0)
         shot("light", "hover 165 22")
         cmd("app-dark")
         shot("dark", "hover 165 22")
