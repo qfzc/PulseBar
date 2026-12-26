@@ -1,5 +1,9 @@
 name: Package
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -40,7 +44,9 @@ jobs:
           py=python3
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           "$py" scripts/notices.py stage package ${{ matrix.target }}
-          cp README.md TRY.md examples/config.toml package/
+          cp README.md TRY.md ACCEPTANCE.md examples/config.toml package/
+          cp -R docs package/
+          cp README.zh-CN.md package/
           cp -R examples package/
           cd target/${{ matrix.target }}/release
           for bin in pulsebar pulsebar-desktop; do
@@ -49,14 +55,18 @@ jobs:
           cd ../../../package
           if [[ "$RUNNER_OS" == Linux ]]; then
             # upload-artifact resets execute bits. Preserve both tools and examples/clock.
+            ./pulsebar --version
+            ./pulsebar-desktop --version
+            ldd ./pulsebar-desktop
             test -x pulsebar && test -x pulsebar-desktop && test -x examples/clock
-            tar -czf ../pulsebar-linux.tar.gz pulsebar pulsebar-desktop README.md TRY.md LICENSE ThirdPartyNotices config.toml examples
+            tar -czf ../pulsebar-linux.tar.gz pulsebar pulsebar-desktop README*.md TRY.md ACCEPTANCE.md LICENSE ThirdPartyNotices config.toml examples docs
             mv ../pulsebar-linux.tar.gz .
             mkdir ../verify
             tar -xzf pulsebar-linux.tar.gz -C ../verify
             cd ..
             "$py" scripts/notices.py verify verify ${{ matrix.target }}
           else
+            ./pulsebar.exe --version
             test -s pulsebar.exe && test -s pulsebar-desktop.exe
             cd ..
             "$py" scripts/notices.py verify package ${{ matrix.target }}

@@ -95,7 +95,9 @@ fn errors_redacted_and_legacy_files_ignored() {
     stub(
         d,
         "codex",
-        r#"echo '{"id":1,"error":{"code":429,"message":"SENSITIVE"}}'"#,
+        r#"IFS= read -r request
+case "$request" in *initialize*) ;; *) exit 1;; esac
+echo '{"id":1,"error":{"code":429,"message":"SENSITIVE"}}'"#,
     );
     stub(d, "claude", "echo 1.0.0");
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -185,6 +187,8 @@ fn explicit_profile_only_reaches_claude_and_unrecognized_auth_never_sends_usage(
         "codex",
         r#"
 test -z "${PULSEBAR_CLAUDE_CONFIG_DIR:-}" && test -z "${CLAUDE_CONFIG_DIR:-}" || exit 1
+IFS= read -r request
+case "$request" in *initialize*) ;; *) exit 1;; esac
 echo '{"id":1,"error":{"code":429}}'
 "#,
     );

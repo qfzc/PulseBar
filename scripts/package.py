@@ -35,13 +35,14 @@ def package(root, arch, binaries, out, probe=None):
                          (binaries / "pulsebar", stage / "pulsebar")]:
         shutil.copyfile(source, dest)
         dest.chmod(0o755)
-    for doc in ("TRY.md", "README.md", "examples/config.toml"):
+    for doc in ("TRY.md", "README.md", "README.zh-CN.md", "ACCEPTANCE.md", "examples/config.toml"):
         shutil.copyfile(doc, stage / Path(doc).name)
     (stage / "examples").mkdir()
     for name in ("config.toml", "clock"):
         shutil.copy2(Path("examples") / name, stage / "examples" / name)
-    (stage/"docs").mkdir()
-    shutil.copyfile("docs/subscriptions.md",stage/"docs/subscriptions.md")
+    (stage/"docs/images").mkdir(parents=True)
+    for doc in ("subscriptions.md", "images/overview-dark.png", "images/overview-light.png"):
+        shutil.copyfile(Path("docs") / doc, stage / "docs" / doc)
     notices.stage(stage, TRIPLES[arch])
     run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
     run("codesign", "--force", "--sign", "-", "--timestamp=none",

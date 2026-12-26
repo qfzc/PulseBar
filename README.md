@@ -1,21 +1,69 @@
 # PulseBar
 
-Native Rust tray monitor and headless CLI. MIT licensed. English UI. No telemetry.
-Use stable Rust and Cargo. Linux desktop builds require GTK 3, AppIndicator, xdo
-and OpenSSL development packages. See the Package workflow for Ubuntu.
+English · [简体中文](README.zh-CN.md)　|　**Download** [v0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/SHA256SUMS)
+
+PulseBar is a native macOS menu bar and Windows/Linux system tray monitor built in Rust.
+Check CPU, GPU, memory, disk and network activity alongside an AI quota tracker for
+Codex, Claude Code and Antigravity. See how much of each five-hour or weekly limit
+remains and when it resets. A provider may return just one window or omit the reset time.
+
+| Platform | Desktop + CLI |
+|---|---|
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-Linux-x64.tar.gz) |
+
+<p><img src="docs/images/overview-light.png" alt="Light overview with CPU, GPU, memory, network and quota remaining" width="46%"> <img src="docs/images/overview-dark.png" alt="Dark overview showing five-hour and weekly quotas by provider" width="46%"></p>
+
+*PulseBar 0.2.16 on macOS. All readings in these screenshots are simulated.*
+
+## Install and open
+
+Compare the archive with SHA256SUMS before extracting. Use `shasum -a 256` on macOS,
+`Get-FileHash` in PowerShell or `sha256sum` on Linux with the downloaded filename.
+
+- **macOS** — Move `PulseBar.app` to Applications and open it. Click the menu bar
+  icon or a reading for the overview. Right-click for Settings, Refresh all or Quit.
+  The app and CLI are ad hoc signed and have no Apple notarization. Gatekeeper may
+  block the download. If so, build from trusted source and keep security settings enabled.
+- **Windows** — Extract the ZIP and run `pulsebar-desktop.exe`. Check the hidden
+  notification icons if needed. The executables are unsigned.
+- **Linux** — Extract with `tar -xzf`, then run `./pulsebar-desktop` on a graphical
+  desktop with GTK 3, OpenSSL 3, libxdo and an AppIndicator host with Ayatana
+  AppIndicator. Select **Show PulseBar**, or use `./pulsebar-desktop --panel` without a tray host.
+
+## Quotas and privacy
+
+Hardware monitoring needs no sign-in. For subscription data, install the corresponding
+official CLI and sign in there. PulseBar reads provider-reported limits using your
+local CLI sessions, which can contact their services. It sends no model prompts
+for these checks and has no telemetry. Claude Code quota support requires a supported
+Unix CLI. Antigravity groups can share limits. A dash means the window is unavailable.
+See [subscription sources](docs/subscriptions.md) for compatibility and how to disable checks.
+
+## Command line and source build
+
+Run from the extracted folder. On Windows use `.\pulsebar.exe` in PowerShell.
 
 ```sh
-cargo build --release --locked
+./pulsebar status
+./pulsebar status --json
+```
+
+The CLI takes a fresh sample without a GUI. Invalid configuration exits with code 2
+and JSON mode returns `{"error":"invalid_config"}`. The desktop retains its last valid setup.
+
+Use stable Rust and Cargo. Linux builds need GTK 3, AppIndicator, xdo and OpenSSL
+development packages. See the [build workflow](.github/workflows/build.yml) for exact packages.
+
+```sh
+cargo build --release --locked --workspace
 target/release/pulsebar-desktop --show
 cargo run --release -p pulsebar-cli -- status --json
 ```
 
-Omit `--show` to start hidden. Click the tray icon to toggle the dashboard.
-On Linux use Show PulseBar from the indicator menu. Right-click for settings,
-refresh or quit. Run `pulsebar status` for text.
-CLI takes a fresh sample using the same plugin code. It requires no GUI.
-An invalid configuration exits with code 2. JSON mode reports
-`{"error":"invalid_config"}`. The running dashboard retains its last valid setup.
+Omit `--show` to start hidden. The interface is in English. [MIT license](LICENSE).
 
 ## Configuration
 

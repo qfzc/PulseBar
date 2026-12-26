@@ -2268,10 +2268,24 @@ mod tests {
                 },
             );
         }
-        let line = summary(&a).title;
-        assert!(line.contains("AG-A Gemini 5h 75%") && line.contains("AG-B Claude/GPT 7d 20%"));
+        // Windows fits these pins in two compact rows. Check both formats
+        // independently of the host, then verify the platform selection.
+        let full = legacy_summary(&a);
+        assert!(full.contains("AG-A Gemini 5h 75%") && full.contains("AG-B Claude/GPT 7d 20%"));
+        let line = summary(&a);
+        assert_eq!(line.omitted, 0);
+        if cfg!(windows) {
+            assert_eq!(
+                line.title.split_whitespace().collect::<Vec<_>>(),
+                ["A", "Gem", "5h", "75%", "B", "C/G", "7d", "20%"]
+            );
+        } else {
+            assert_eq!(line.title, full);
+        }
         a.config.tray[0] = "@agy-a:Gemini Models · 7d".into();
-        assert!(summary(&a).title.contains("AG-A Gemini 7d —"));
+        assert!(legacy_summary(&a).contains("AG-A Gemini 7d —"));
+        assert_eq!(tray::value(&a, &a.config.tray[0]), "—");
+        assert_eq!(tray::value(&a, &a.config.tray[1]), "20%");
     }
     #[test]
     fn independent_overview_and_metric_pins() {
