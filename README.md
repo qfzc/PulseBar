@@ -1,6 +1,8 @@
 # PulseBar
 
-English · [简体中文](README.zh-CN.md)　|　**Download** [v0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/SHA256SUMS)
+English · [简体中文](README.zh-CN.md)　|　**Download** [v0.2.17](https://github.com/qfzc/PulseBar/releases/tag/v0.2.17) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/SHA256SUMS)
+
+**0.2.17** · [English and Simplified Chinese](#language) · Settings → General → Language
 
 **Hardware activity and AI quotas in one panel.** PulseBar is a native system
 monitor and AI quota tracker built in Rust for the macOS menu bar and the
@@ -10,10 +12,10 @@ weekly windows and reset times appear when the provider reports them.
 
 | Platform | Desktop + CLI |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-Linux-x64.tar.gz) |
 
 <p><img src="docs/images/overview-light.png" alt="Light overview with CPU, GPU, memory, network and quota remaining" width="46%"> <img src="docs/images/overview-dark.png" alt="Dark overview showing five-hour and weekly quotas by provider" width="46%"></p>
 
@@ -150,7 +152,7 @@ For Antigravity, select a reported model group and window in Menu bar. AG-A and 
 In Settings use Menu bar for pins, Overview for visibility and order, and
 General to stop a monitor entirely.
 
-In a build from source, open Codex and turn on **Extra reset forecast** for public announcements
+Open Codex and turn on **Extra reset forecast** for public announcements
 and signals from [Codex Resets](https://codex-resets.com/). This optional
 third-party lookup is off by default. The top-level setting
 `codex_reset_forecast = true` enables it for both the dashboard and
@@ -323,8 +325,8 @@ Mac with the Intel Rust target installed and Rosetta available, run:
 cargo build --release --locked --workspace
 cargo build --release --locked --workspace --target x86_64-apple-darwin
 python3 scripts/package.py
-python3 scripts/package_regression.py dist/local-trial/0.2.16/*.zip
-(cd dist/local-trial/0.2.16 && shasum -a 256 -c SHA256SUMS)
+python3 scripts/package_regression.py dist/local-trial/0.2.17/*.zip
+(cd dist/local-trial/0.2.17 && shasum -a 256 -c SHA256SUMS)
 ```
 
 The Python 3.11+ script uses temporary staging directories, signs the
@@ -334,7 +336,7 @@ checks run locally with isolated configuration. See [trial instructions](TRY.md)
 See [acceptance notes](ACCEPTANCE.md) for validation steps.
 
 
-## Language (local build)
+## Language
 
 In **Settings → General → Language**, choose **System**, **简体中文** or **English**.
 The desktop updates the open panel, menu and pinned readings in place. The CLI

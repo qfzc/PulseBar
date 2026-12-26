@@ -1,15 +1,17 @@
 # PulseBar
 
-[English](README.md) · 简体中文　|　**下载** [v0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/SHA256SUMS)
+[English](README.md) · 简体中文　|　**下载** [v0.2.17](https://github.com/qfzc/PulseBar/releases/tag/v0.2.17) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/SHA256SUMS)
+
+**0.2.17** · [简体中文和英文](#界面语言) · 设置 → 通用 → 语言
 
 **一个面板，同时看硬件负载和 AI 订阅额度。** PulseBar 用 Rust 编写，常驻 macOS 菜单栏或 Windows、Linux 系统托盘。你可以在查看 CPU、GPU、内存、磁盘和网络状态的同时，了解 Codex、Claude Code 和 Antigravity 还剩多少额度。五小时、每周额度和重置时间以服务商实际返回的数据为准。
 
 | 平台 | 桌面程序和命令行工具 |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/PulseBar-0.2.16-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-Linux-x64.tar.gz) |
 
 <p><img src="docs/images/overview-light.png" alt="浅色概览，展示硬件负载、实时网络速率与订阅剩余额度" width="46%"> <img src="docs/images/overview-dark.png" alt="深色概览，按来源和模型组展示五小时及每周额度" width="46%"></p>
 
@@ -58,7 +60,7 @@
 
 硬件监测无需登录。要查看订阅，请先安装对应官方 CLI 并在其中登录。PulseBar 通过本机 CLI 查询服务，可能产生网络访问，不发送模型提示，也没有遥测。Claude Code 额度查询需要受支持的 Unix 版本。Antigravity 的 Claude/GPT 是共享模型组。空缺窗口用横线表示，不代表额度耗尽。
 
-从源码构建后，可在 **Codex → 额外重置预测** 查看 [Codex Resets](https://codex-resets.com/zh-CN) 跟踪的公开预告。已安排的重置会显示本地时间和倒计时，预测信号则按来源提供的信息显示概率和有效期。信号到期不代表额度重置。个人 5 小时和每周额度、概览底部的「下次重置」仍以官方 CLI 为准。
+可在 **Codex → 额外重置预测** 查看 [Codex Resets](https://codex-resets.com/zh-CN) 跟踪的公开预告。已安排的重置会显示本地时间和倒计时，预测信号则按来源提供的信息显示概率和有效期。信号到期不代表额度重置。个人 5 小时和每周额度、概览底部的「下次重置」仍以官方 CLI 为准。
 
 此功能默认关闭。也可在 `config.toml` 顶层设置 `codex_reset_forecast = true`。开启后，桌面端和 `pulsebar status` 会在 Codex 监控启用时查询第三方公开接口，不发送账号信息或凭据。`status --json` 将预测单列为 `reset_forecast`，保留原有的 `subscription` 字段。
 
@@ -66,7 +68,7 @@
 配置文件为 `~/.config/pulsebar/config.toml`。`PULSEBAR_HOME` 只隔离 PulseBar 配置和插件，不隔离官方登录。
 参阅[示例配置](examples/config.toml)、[订阅来源](docs/subscriptions.md)和[完整配置说明](README.md#configuration)。
 
-## 界面语言（本地构建）
+## 界面语言
 
 在 **设置 → 通用 → 语言** 选择 **系统**、**简体中文** 或 **English**。切换立即更新面板、菜单和固定读数，命令行下次运行时读取同一设置。也可在 `config.toml` 的 `[appearance]` 下设置 `language = "system"`、`"zh-CN"` 或 `"en"`。手动选择优先，旧配置未指定时跟随系统。
 
