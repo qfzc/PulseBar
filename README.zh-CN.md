@@ -2,9 +2,7 @@
 
 [English](README.md) · 简体中文　|　**下载** [v0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/SHA256SUMS)
 
-PulseBar 是用 Rust 编写的原生系统监视器，常驻 macOS 菜单栏或 Windows、Linux 系统托盘。
-在一个面板里查看 CPU、GPU、内存、磁盘、网络，以及 Codex、Claude Code 和 Antigravity 的订阅剩余额度。
-五小时、每周额度和重置时间取自官方客户端，部分账号只提供一个窗口或不返回重置时间。
+**一个面板，同时看硬件负载和 AI 订阅额度。** PulseBar 用 Rust 编写，常驻 macOS 菜单栏或 Windows、Linux 系统托盘。你可以在查看 CPU、GPU、内存、磁盘和网络状态的同时，了解 Codex、Claude Code 和 Antigravity 还剩多少额度。五小时、每周额度和重置时间以服务商实际返回的数据为准。
 
 | 平台 | 桌面程序和命令行工具 |
 |---|---|
@@ -16,6 +14,36 @@ PulseBar 是用 Rust 编写的原生系统监视器，常驻 macOS 菜单栏或 
 <p><img src="docs/images/overview-light.png" alt="浅色概览，展示硬件负载、实时网络速率与订阅剩余额度" width="46%"> <img src="docs/images/overview-dark.png" alt="深色概览，按来源和模型组展示五小时及每周额度" width="46%"></p>
 
 *截图来自 macOS 版 PulseBar 0.2.16，图中所有读数均为模拟数据。应用界面为英文。*
+
+## 为什么选 PulseBar？
+
+- **写代码时一眼看清。** 把 CPU 负载和每周剩余额度并排固定，按习惯调整顺序，点进面板查看历史曲线或额度详情。macOS 还支持菜单栏微图。
+- **Rust 原生桌面应用。** 使用 [Iced](apps/desktop/Cargo.toml) 绘制界面，无需 Electron 或 WebView。不用的监测项可以单独关闭。
+- **兼顾隐私与自动化。** 无遥测。订阅查询复用官方 CLI 登录状态，脚本可通过 `pulsebar status --json` 获取读数，无需打开图形界面。桌面端和 CLI 均按 [MIT 许可证](LICENSE) 开源。
+
+## 与同类工具对比
+
+| 工具 | 桌面平台 | 主要用途 | macOS 下载体积 |
+|---|---|---|---|
+| **PulseBar** | macOS、Windows、Linux | 同屏查看系统负载和 AI 订阅额度 | [0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · 5.20 MB，arm64 ZIP |
+| [Stats](https://github.com/exelban/stats) | macOS | 传感器、风扇、蓝牙和电池监测 | [3.1.5](https://github.com/exelban/stats/releases/tag/v3.1.5) · 8.89 MB，DMG |
+| [iStat Menus](https://bjango.com/mac/istatmenus/) | macOS | 详细硬件历史、自定义告警和天气 | 未列出 |
+| [CodexBar](https://github.com/steipete/CodexBar) | macOS、Linux | 多家 AI 服务的额度、支出和重置时间 | [0.88.3](https://github.com/steipete/CodexBar/releases/tag/v0.88.3) · 89.72 MB，通用架构 ZIP |
+
+下载体积按十进制 MB 计算。各包的格式、附带工具和处理器架构不同，不能据此判断运行时的内存或 CPU 占用。
+
+### Apple Silicon 资源占用实测
+
+一次 30 秒的后台测试中，PulseBar 收到了 25 次硬件采样，**面板重绘次数为零**。面板展开时，两次测得的 CPU 占用差异较大。
+
+| PulseBar 0.2.16 | 采样时长 | 平均 CPU 占用 | 常驻内存中位数 | 面板重绘次数 |
+|---|---:|---:|---:|---:|
+| 后台隐藏 | 30 秒 | 0.70% | 44.8 MiB | 0 |
+| 面板展开 | 30 秒 | 10.89% | 72.4 MiB | 376 |
+| 展开复测 | 20 秒 | 2.10% | 70.8 MiB | 17 |
+
+[测试脚本](scripts/measure.py)运行于 M1 Pro、macOS 27.3.1，使用 arm64 正式版。开启硬件采集，关闭订阅查询，预热 5 秒后每秒采样一次桌面主进程。CPU 占用按进程消耗的 CPU 时间除以实际时长计算，内存使用 RSS。短时测试未计入服务商 CLI 子进程，也未在同等条件下测试其他工具。
+
 
 ## 安装
 

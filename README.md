@@ -2,10 +2,11 @@
 
 English · [简体中文](README.zh-CN.md)　|　**Download** [v0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.16/SHA256SUMS)
 
-PulseBar is a native macOS menu bar and Windows/Linux system tray monitor built in Rust.
-Check CPU, GPU, memory, disk and network activity alongside an AI quota tracker for
-Codex, Claude Code and Antigravity. See how much of each five-hour or weekly limit
-remains and when it resets. A provider may return just one window or omit the reset time.
+**Hardware activity and AI quotas in one panel.** PulseBar is a native system
+monitor and AI quota tracker built in Rust for the macOS menu bar and the
+Windows and Linux system tray. Check CPU, GPU, memory, disk and network activity
+alongside remaining Codex, Claude Code and Antigravity quotas. Five-hour and
+weekly windows and reset times appear when the provider reports them.
 
 | Platform | Desktop + CLI |
 |---|---|
@@ -17,6 +18,46 @@ remains and when it resets. A provider may return just one window or omit the re
 <p><img src="docs/images/overview-light.png" alt="Light overview with CPU, GPU, memory, network and quota remaining" width="46%"> <img src="docs/images/overview-dark.png" alt="Dark overview showing five-hour and weekly quotas by provider" width="46%"></p>
 
 *PulseBar 0.2.16 on macOS. All readings in these screenshots are simulated.*
+
+## Why PulseBar?
+
+- **One glance while you code.** Pin CPU load beside a weekly quota, reorder
+  readings and click through to charts or quota details. On macOS, add mini charts.
+- **Native Rust desktop.** [Iced](apps/desktop/Cargo.toml) renders the interface
+  without Electron or a WebView. Turn off individual monitors you don't use.
+- **Local controls and automation.** No telemetry. Use existing official CLI
+  sessions for subscription checks or run `pulsebar status --json` without a GUI.
+  Both the desktop and CLI are [MIT licensed](LICENSE).
+
+## How it compares
+
+| Tool | Desktop platforms | What it focuses on | macOS download |
+|---|---|---|---|
+| **PulseBar** | macOS, Windows, Linux | System activity and AI subscription limits in one overview | [0.2.16](https://github.com/qfzc/PulseBar/releases/tag/v0.2.16) · 5.20 MB arm64 ZIP |
+| [Stats](https://github.com/exelban/stats) | macOS | Hardware sensors, fans, Bluetooth and battery monitoring | [3.1.5](https://github.com/exelban/stats/releases/tag/v3.1.5) · 8.89 MB DMG |
+| [iStat Menus](https://bjango.com/mac/istatmenus/) | macOS | Detailed hardware history, customizable alerts and weather | Size omitted |
+| [CodexBar](https://github.com/steipete/CodexBar) | macOS, Linux | Quotas, spending and reset tracking across many AI providers | [0.88.3](https://github.com/steipete/CodexBar/releases/tag/v0.88.3) · 89.72 MB universal ZIP |
+
+Sizes are compressed downloads in decimal MB. Formats, bundled tools and CPU
+architectures differ. These figures do not measure runtime memory or CPU use.
+
+### Resource use on Apple Silicon
+
+In one 30-second background run, PulseBar collected 25 hardware snapshots
+with **zero panel redraws**. CPU use varied considerably with the panel open.
+
+| PulseBar 0.2.16 | Sample | Average CPU | Median RSS | Panel redraws |
+|---|---:|---:|---:|---:|
+| Hidden | 30 s | 0.70% | 44.8 MiB | 0 |
+| Open | 30 s | 10.89% | 72.4 MiB | 376 |
+| Open, repeat | 20 s | 2.10% | 70.8 MiB | 17 |
+
+[Measurement script](scripts/measure.py) · M1 Pro, macOS 27.3.1, arm64 release.
+The probe sampled the desktop process once per second after a five-second warm-up,
+with hardware monitoring on and subscription checks off. CPU is process time
+divided by elapsed time. RSS is resident memory. These short runs exclude provider
+CLI processes. Other apps were not benchmarked under the same conditions.
+
 
 ## Install and open
 
