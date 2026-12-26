@@ -459,3 +459,26 @@ fn language_changes_only_human_output() {
         assert_eq!(run(&["status", "--json"]).trim(), "[]");
     }
 }
+
+#[test]
+fn core_titles_are_localized_only_in_the_human_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::write(d.join("config.toml"),"disabled=['gpu-local','codex-subscription','claude-subscription','antigravity-subscription','antigravity-subscription-b']\n[appearance]\nlanguage='zh-CN'").unwrap();
+    let status = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_pulsebar"))
+            .env_clear()
+            .env("HOME", d)
+            .env("PULSEBAR_HOME", d)
+            .env("PATH", d)
+            .arg("status")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    assert!(status(&[]).contains("核心 1"));
+    let json = status(&["--json"]);
+    assert!(json.contains("Core 1") && !json.contains("核心"));
+}

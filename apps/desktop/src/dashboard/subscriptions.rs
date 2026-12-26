@@ -334,7 +334,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
     ];
     for id in keys {
         let mut section = Column::new();
-        let title = row![symbol(p, id), text(name(id)).font(bold()).size(13)]
+        let title = row![symbol(p, id), strong(name(id)).size(13)]
             .spacing(7)
             .align_y(Alignment::Center);
         let r = a.data.get(id).and_then(reading);
@@ -347,7 +347,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                 let main = g.name.is_empty();
                 if main || g.slots.iter().any(Option::is_some) {
                     let label = if main {
-                        row![symbol(p, id), text(name(id)).font(bold()).size(13)]
+                        row![symbol(p, id), strong(name(id)).size(13)]
                             .spacing(7)
                             .align_y(Alignment::Center)
                     } else {
@@ -499,11 +499,10 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
             ),
         };
         let left = widget::column![
-            text(short_name(
+            strong(short_name(
                 &label,
                 if a.panel_limit.width < 340. { 18 } else { 20 }
             ))
-            .font(bold())
             .size(12),
             text(used).color(p.sub).size(12)
         ]
@@ -559,12 +558,11 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
     let line = row![
         p.icon(Icon::Clock, p.sub, 15.),
         text(tr("Next reset")).size(12).color(p.sub),
-        text(short_name(
+        strong(short_name(
             &label,
             if a.panel_limit.width < 340. { 15 } else { 19 }
         ))
         .size(12)
-        .font(bold())
         .center()
         .width(Fill),
         text(time).size(12)
@@ -624,7 +622,7 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                 let mut card = widget::column![
                     row![
                         symbol(p, id),
-                        text(title).size(14).font(bold()).width(Fill),
+                        strong(title).size(14).width(Fill),
                         text(tr("Remaining")).size(12).color(p.sub)
                     ]
                     .spacing(7)
@@ -657,9 +655,8 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                         }
                         let count = w.count_label().filter(|s| w.count_only() || s.len() <= 16);
                         line = line.push(
-                            text(count.unwrap_or_else(|| pct(n)))
+                            strong(count.unwrap_or_else(|| pct(n)))
                                 .size(14)
-                                .font(bold())
                                 .color(if n <= 10. { p.warn } else { p.fg })
                                 .align_x(Alignment::End)
                                 .width(if w.remaining_count.is_some() {
@@ -705,8 +702,7 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             widget::column![
                 row![
                     text(tr("Source")).size(12).color(p.sub).width(66),
-                    text(format!("{source}{plan}"))
-                        .font(bold())
+                    strong(format!("{source}{plan}"))
                         .size(12)
                         .align_x(Alignment::End)
                         .width(Fill)
@@ -720,7 +716,7 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                     .color(p.sub)
                     .size(12)
                     .width(Fill),
-                    text(local(r.sampled_at)).font(bold()).size(12)
+                    strong(local(r.sampled_at)).size(12)
                 ]
             ]
             .spacing(6),

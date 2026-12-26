@@ -12,7 +12,7 @@ fn styled_chip(
     on: bool,
     destructive: bool,
 ) -> El<'static> {
-    button(text(title).size(12).font(bold()))
+    button(strong(title).size(12))
         .padding([6, 9])
         .on_press_maybe(msg)
         .style(move |_, status| {
@@ -76,7 +76,7 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
     }
     if d.confirm {
         return col.push(wrap(p,column![
- text(tr("Remove this account?")).font(bold()).size(15).color(p.fg),
+ strong(tr("Remove this account?")).size(15).color(p.fg),
  text(d.before.as_ref().map(|s|s.name.clone()).unwrap_or_default()).wrapping(iced::widget::text::Wrapping::Glyph).color(p.violet).size(14),
  text(tr("Monitoring and menu pins will stop. Shared credentials stay in your system store.")).size(13).color(p.sub),
  chip(p,tr("Keep account"),Some(Msg::Account(E::Confirm(false))),false),
@@ -193,11 +193,7 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
     let mut col = column![
         row![
             p.icon(Icon::Wallet, p.violet, 17.),
-            text(tr("AI accounts"))
-                .font(bold())
-                .size(14)
-                .color(p.fg)
-                .width(Fill),
+            strong(tr("AI accounts")).size(14).color(p.fg).width(Fill),
             chip(
                 p,
                 if draft.is_some() {
@@ -220,9 +216,8 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
         let enabled = !a.config.disabled.contains(&id);
         let mut group = column![
             row![
-                text(detail_title(&a.config, &s.name, a.panel_limit.width))
+                strong(detail_title(&a.config, &s.name, a.panel_limit.width))
                     .size(14)
-                    .font(bold())
                     .width(Fill)
                     .color(p.fg),
                 chip(

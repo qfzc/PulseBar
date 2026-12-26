@@ -59,7 +59,7 @@ fn dial(a: &App, p: Ink, key: &str) -> El<'static> {
     ))
     .width(69)
     .height(69);
-    let body = widget::column![ring, text(name(key)).font(regular()).size(13).color(p.fg)]
+    let body = widget::column![ring, text(name(key)).size(13).color(p.fg)]
         .spacing(2)
         .align_x(Alignment::Center);
     clickable(container(body).center_x(Fill).center_y(106), key, p)
@@ -122,9 +122,8 @@ fn network(a: &App, p: Ink) -> El<'_> {
         labels = labels.push(
             row![
                 p.icon(symbol, c, 15.),
-                text(n.to_owned())
+                strong(n.to_owned())
                     .size(13)
-                    .font(bold())
                     .width(41)
                     .align_x(Alignment::End),
                 text(u.to_owned()).size(12).color(p.sub)

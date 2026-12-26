@@ -15,8 +15,48 @@ use iced::widget::text::Shaping;
 use iced::widget::{Column, Space, toggler, tooltip};
 use iced::widget::{button, canvas, column, container, row};
 fn text<'a>(v: impl iced::advanced::text::IntoFragment<'a>) -> widget::Text<'a> {
-    widget::text(v).shaping(Shaping::Advanced)
+    styled_text(v, false)
 }
+fn strong<'a>(v: impl iced::advanced::text::IntoFragment<'a>) -> widget::Text<'a> {
+    styled_text(v, true)
+}
+fn styled_text<'a>(
+    v: impl iced::advanced::text::IntoFragment<'a>,
+    emphasis: bool,
+) -> widget::Text<'a> {
+    let content = v.into_fragment();
+    let font = label_font(&content, emphasis);
+    widget::text(content).font(font).shaping(Shaping::Advanced)
+}
+fn label_font(content: &str, emphasis: bool) -> Font {
+    // cosmic-text 0.12 requires an exact weight match for script fallback.
+    // PingFang SC ends at 600. Requesting 700 can split one word across
+    // unrelated serif and sans faces, even in the English language picker.
+    if cfg!(target_os = "macos") && content.chars().any(is_cjk) {
+        return Font {
+            weight: if emphasis {
+                Weight::Semibold
+            } else {
+                Weight::Normal
+            },
+            ..Font::with_name("PingFang SC")
+        };
+    }
+    if emphasis { bold() } else { regular() }
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3000}'..='\u{303f}' // CJK punctuation
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff01}'..='\u{ff60}' // Full-width forms
+        | '\u{20000}'..='\u{323af}'
+    )
+}
+
 type El<'a> = Element<'a, Msg>;
 
 const BODY_TOP: f32 = 44.;
@@ -505,7 +545,7 @@ impl canvas::Program<Msg> for Chart<'_> {
                     horizontal_alignment: iced::alignment::Horizontal::Center,
                     color: Color::WHITE,
                     size: Pixels(12.),
-                    font: bold(),
+                    font: label_font(&age, true),
                     ..Default::default()
                 });
             }
@@ -590,9 +630,8 @@ fn hero<'a>(a: &'a App, p: Ink, cpu: bool, pts: &[f32]) -> El<'a> {
     let stat = |title: &'static str, value: f32, main: bool| {
         column![
             text(title).size(12).color(p.sub),
-            text(format!("{value:.1}%"))
+            strong(format!("{value:.1}%"))
                 .size(if main { 25 } else { 17 })
-                .font(bold())
                 .color(overview::load_color(p, value, p.fg))
         ]
         .spacing(3)
@@ -648,7 +687,7 @@ fn cores<'a>(items: &'a [pulsebar_core::Item], p: Ink) -> El<'a> {
         p,
         column![
             row![
-                text(tr("Core activity")).font(bold()).size(13).width(Fill),
+                strong(tr("Core activity")).size(13).width(Fill),
                 text(if items.len() == 1 {
                     tr("1 core").to_owned()
                 } else {
@@ -1065,7 +1104,7 @@ fn clickable<'a>(content: impl Into<El<'a>>, key: &str, p: Ink) -> El<'a> {
         .into()
 }
 fn section<'a>(p: Ink, s: &'a str) -> El<'a> {
-    text(s).size(12).font(bold()).color(p.sub).into()
+    strong(s).size(12).color(p.sub).into()
 }
 fn wrap<'a>(p: Ink, c: impl Into<El<'a>>) -> El<'a> {
     container(c)
@@ -1176,7 +1215,7 @@ fn capacity_detail(p: Ink, label: &str, used: f64, total: f64, unit: &str) -> El
     wrap(
         p,
         column![
-            text(tr(label).to_owned()).font(bold()).size(15).color(p.fg),
+            strong(tr(label).to_owned()).size(15).color(p.fg),
             row![
                 graphic(Ring(
                     ratio,
@@ -1286,7 +1325,7 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 p.violet,
                 17.
             ),
-            text(if detail {
+            strong(if detail {
                 if s.id == GPU {
                     tr(&s.name).to_owned()
                 } else {
@@ -1296,7 +1335,6 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 alias(config, &s.name, 23)
             })
             .wrapping(iced::widget::text::Wrapping::Glyph)
-            .font(bold())
             .size(14)
             .color(p.fg)
             .width(Fill)
@@ -1486,7 +1524,7 @@ fn picker<T: Copy + PartialEq + 'static>(
     for (label, choice) in options {
         let selected = current == choice;
         bar = bar.push(
-            button(text(label).font(bold()).size(13).center().width(Fill))
+            button(strong(label).size(13).center().width(Fill))
                 .height(26)
                 .width(Fill)
                 .padding([4, 2])
@@ -1523,35 +1561,29 @@ fn tabs(a: &App, p: Ink) -> El<'static> {
     {
         let active = a.tab == i as u8;
         tabs = tabs.push(
-            button(
-                text(title)
-                    .font(if active { bold() } else { regular() })
-                    .size(12)
-                    .width(Fill)
-                    .center(),
-            )
-            .width(Fill)
-            .height(TAB_HEIGHT)
-            .padding([6, 1])
-            .on_press(Msg::SettingsTab(i as u8))
-            .style(move |_, state| button::Style {
-                text_color: if active { p.fg } else { p.sub },
-                background: Some(
-                    alpha(
-                        p.fg,
-                        if active {
-                            0.12
-                        } else if state == button::Status::Hovered {
-                            0.08
-                        } else {
-                            0.025
-                        },
-                    )
-                    .into(),
-                ),
-                border: border::rounded(7),
-                ..Default::default()
-            }),
+            button(styled_text(title, active).size(12).width(Fill).center())
+                .width(Fill)
+                .height(TAB_HEIGHT)
+                .padding([6, 1])
+                .on_press(Msg::SettingsTab(i as u8))
+                .style(move |_, state| button::Style {
+                    text_color: if active { p.fg } else { p.sub },
+                    background: Some(
+                        alpha(
+                            p.fg,
+                            if active {
+                                0.12
+                            } else if state == button::Status::Hovered {
+                                0.08
+                            } else {
+                                0.025
+                            },
+                        )
+                        .into(),
+                    ),
+                    border: border::rounded(7),
+                    ..Default::default()
+                }),
         );
     }
     container(tabs).height(TAB_HEIGHT).width(Fill).into()
@@ -1816,8 +1848,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         let content = row![
             symbol,
             title,
-            text(mark)
-                .font(if selected { regular() } else { bold() })
+            styled_text(mark, !selected)
                 .size(12)
                 .color(if selected { p.link } else { p.sub })
         ]
@@ -1965,12 +1996,11 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
                         .size(13)
                         .color(p.sub)
                         .width(Fill),
-                    text(
+                    strong(
                         pts.last()
                             .map_or_else(|| tr("Waiting for data").into(), |v| rate(*v, false))
                     )
                     .size(if pts.is_empty() { 13 } else { 19 })
-                    .font(bold())
                     .color(p.fg)
                 ]
                 .spacing(6)
@@ -2016,13 +2046,12 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
             button(
                 row![
                     p.icon(Icon::Pin, c, 16.),
-                    text(if on {
+                    strong(if on {
                         tr("Unpin from menu bar")
                     } else {
                         tr("Pin to menu bar")
                     })
                     .size(12)
-                    .font(bold())
                     .color(c)
                 ]
                 .align_y(Alignment::Center)
@@ -2084,7 +2113,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
         } else {
             p.icon(Icon::Pulse, p.cyan, 21.)
         },
-        text(title).font(bold()).size(15).width(Fill).color(p.fg)
+        strong(title).size(15).width(Fill).color(p.fg)
     ]
     .align_y(Alignment::Center)
     .spacing(7);
@@ -2096,8 +2125,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
         if hidden > 0 {
             header = header.push(
                 button(
-                    text(msg("+{} more", &[&hidden.to_string()]))
-                        .font(bold())
+                    strong(msg("+{} more", &[&hidden.to_string()]))
                         .size(12)
                         .color(p.link),
                 )
@@ -2303,6 +2331,35 @@ fn frame(r: &Renderer, b: Rectangle) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn label_typography() {
+        assert_eq!(label_font("42.0%", false), regular());
+        assert_eq!(label_font("English", true), bold());
+        for label in [
+            "设置",
+            "简体中文",
+            "添加账号",
+            "访问令牌",
+            "AI 账号",
+            "Demo 示例",
+        ] {
+            if cfg!(target_os = "macos") {
+                let normal = Font::with_name("PingFang SC");
+                assert_eq!(label_font(label, false), normal);
+                assert_eq!(
+                    label_font(label, true),
+                    Font {
+                        weight: Weight::Semibold,
+                        ..normal
+                    }
+                );
+            } else {
+                assert_eq!(label_font(label, false), regular());
+                assert_eq!(label_font(label, true), bold());
+            }
+        }
+    }
+
     #[test]
     fn agy_pins_follow_profile_group_and_window() {
         let (mut a, _) = boot(std::time::Instant::now());

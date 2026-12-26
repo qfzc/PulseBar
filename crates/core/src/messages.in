@@ -15,6 +15,7 @@ messages! {
     "{} unavailable" => "{} 暂不可用",
     "Average" => "平均",
     "Peak" => "峰值",
+    "Core {}" => "核心 {}",
     "Core activity" => "各核心负载",
     "{} cores" => "{} 核",
     "Memory" => "内存",

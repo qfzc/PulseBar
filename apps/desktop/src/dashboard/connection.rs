@@ -413,7 +413,7 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
     if page.confirming || page.login.is_some() {
         let running = page.login.is_some();
         let mut body=column![
-            text(if running{tr("Waiting for Claude Code")}else{tr("Separate Claude sign-in")}).size(15).font(bold()).color(p.fg),
+            strong(if running{tr("Waiting for Claude Code")}else{tr("Separate Claude sign-in")}).size(15).color(p.fg),
             text(if running{tr("Complete sign-in in your browser, then reopen PulseBar. The check stops after 3 minutes.")}else{tr("Open the official Claude Code login in your browser. A new private folder keeps your default login unchanged.")}).size(13).color(p.sub),
             text(tr("PulseBar never asks for a code. Only Use profile changes the selected source.")).size(12).color(p.sub)
         ].spacing(10);
@@ -432,10 +432,7 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
         return body.into();
     }
     let mut col = column![
-        text(tr("Existing profile"))
-            .font(bold())
-            .size(13)
-            .color(p.fg),
+        strong(tr("Existing profile")).size(13).color(p.fg),
         text(tr(
             "Choose or drop a trusted Claude Code folder. Preview won’t switch accounts."
         ))
@@ -481,12 +478,11 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
                 .unwrap_or_else(|| "—".into())
         };
         col = col.push(
-            text(msg(
+            strong(msg(
                 "Remaining    5h  {}      7d  {}",
                 &[&show(&r.five_hour), &show(&r.seven_day)],
             ))
             .size(13)
-            .font(bold())
             .color(p.cyan),
         );
         chip(p, tr("Use profile"), action(Event::Apply), true)
@@ -527,12 +523,9 @@ pub(super) fn picker(a: &App, id: &str, p: Ink) -> El<'static> {
         ));
     }
     if page.input.is_empty() {
-        col = col.push(iced::widget::horizontal_rule(1)).push(
-            text(tr("Separate sign-in"))
-                .size(13)
-                .font(bold())
-                .color(p.fg),
-        );
+        col = col
+            .push(iced::widget::horizontal_rule(1))
+            .push(strong(tr("Separate sign-in")).size(13).color(p.fg));
         #[cfg(target_os = "macos")]
         {
             col = col.push(

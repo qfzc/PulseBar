@@ -222,11 +222,17 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
                     if items.is_empty() {
                         emit(tr("Status"), tr("No items").into())
                     }
-                    for item in items {
-                        emit(
-                            &item.title,
-                            format!("{} {}", display(&item.subtitle), item.badge),
-                        )
+                    for (index, item) in items.iter().enumerate() {
+                        // Only sys-core owns the numbered CPU rows. Other titles
+                        // include model names and external plugin text.
+                        let core;
+                        let title = if s.id == "sys-core" {
+                            core = msg("Core {}", &[&(index + 1).to_string()]);
+                            &core
+                        } else {
+                            &item.title
+                        };
+                        emit(title, format!("{} {}", display(&item.subtitle), item.badge))
                     }
                 }
             }
