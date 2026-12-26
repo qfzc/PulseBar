@@ -202,6 +202,7 @@ pub struct Config {
     pub panel_order: Vec<String>,
     pub panel_hidden: Vec<String>,
     pub tray_graphs: bool,
+    pub codex_reset_forecast: bool,
     pub disabled: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
@@ -218,6 +219,7 @@ impl Default for Config {
             panel_order: vec![],
             panel_hidden: vec![],
             tray_graphs: false,
+            codex_reset_forecast: false,
             disabled: vec![],
             sources: vec![],
             external: vec![],
@@ -523,8 +525,17 @@ impl Config {
                 );
             }
         }
-        if old.tray_graphs != new.tray_graphs {
-            set_value(&mut doc["tray_graphs"], toml_edit::value(new.tray_graphs));
+        for (key, before, after) in [
+            ("tray_graphs", old.tray_graphs, new.tray_graphs),
+            (
+                "codex_reset_forecast",
+                old.codex_reset_forecast,
+                new.codex_reset_forecast,
+            ),
+        ] {
+            if before != after {
+                set_value(&mut doc[key], toml_edit::value(after));
+            }
         }
         if old.disabled != new.disabled {
             set_value(
@@ -684,6 +695,16 @@ impl MonitorPlugin for External {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forecast_requires_explicit_opt_in() {
+        assert!(!Config::parse("").unwrap().codex_reset_forecast);
+        assert!(
+            Config::parse("codex_reset_forecast = true")
+                .unwrap()
+                .codex_reset_forecast
+        );
+        assert!(Config::parse("codex_reset_forecast = 'yes'").is_none());
+    }
     #[test]
     fn prevent_credential_urls() {
         for bad in [

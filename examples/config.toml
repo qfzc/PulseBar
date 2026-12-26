@@ -1,6 +1,7 @@
 tray = ["sys-core"]
 disabled = []
 external = []
+# codex_reset_forecast = true # Optional public forecasts from https://codex-resets.com/
 # memory_alert = 90
 # cpu_alert = 90
 # vram_alert = 90

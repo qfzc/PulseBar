@@ -150,6 +150,14 @@ For Antigravity, select a reported model group and window in Menu bar. AG-A and 
 In Settings use Menu bar for pins, Overview for visibility and order, and
 General to stop a monitor entirely.
 
+In a build from source, open Codex and turn on **Extra reset forecast** for public announcements
+and signals from [Codex Resets](https://codex-resets.com/). This optional
+third-party lookup is off by default. The top-level setting
+`codex_reset_forecast = true` enables it for both the dashboard and
+`pulsebar status` while the Codex monitor is enabled. No account data or
+credentials go to the site. Personal 5h and weekly limits and the **Next
+reset** footer still come from the provider. See [forecast details](docs/subscriptions.md#extra-reset-forecast).
+
 Add new-api, sub2api and one-api accounts in Settings → General → AI accounts. Save
 starts collection unless paused. Retry uses the existing refresh limits. Use
 Balance or Today to pin a reading. Q in the status item means raw quota.

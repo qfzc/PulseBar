@@ -39,6 +39,42 @@ minute slots supply the main two readings. Legacy rateLimits and
 rateLimitsByLimitId.codex are reconciled within one response when the pool and
 identity agree. Other pools stay separate. No account file is opened.
 
+### Extra reset forecast
+
+In the dashboard open **Codex → Extra reset forecast**. The same switch is
+available through `codex_reset_forecast = true` at the top of config.toml.
+It defaults to off. When enabled, the Codex row and details show extra
+resets tracked by [Codex Resets](https://codex-resets.com/), an independent
+service. Click the source to open the site. Times use the local time zone.
+
+* **Scheduled** shows the announced deadline and a countdown if known.
+  After that time the app waits for confirmation. A banked credit may
+  require redemption.
+* A **watch** shows a signal, its probability and a forecast window when
+  supplied. The expiry only controls how long the signal is valid.
+  This is a third-party estimate. An empty watch has no predicted time.
+* The signed-in 5h and weekly windows, tray pins and **Next reset** footer
+  use only provider data, including when the site cannot be reached.
+
+The dashboard queries the [public API](https://codex-resets.com/api/docs)
+at `GET /api/v1/status` independently of the CLI. It sends no account
+information or cookies and refuses redirects. A request has a six-second
+timeout and a 64 KiB response limit. Successful checks last up to 15 minutes
+or until the next deadline. Manual refresh has a 30-second minimum.
+Failures retry after 30 seconds or a longer numeric Retry-After.
+Cached results are marked and discarded after one hour. Turning off this
+option or disabling Codex stops the worker and clears its data.
+
+Each `pulsebar status` invocation makes a fresh check in parallel with the
+monitors when enabled. In JSON, the Codex row gains `reset_forecast` alongside
+`subscription`. The status is `scheduled`, `watch`, `inactive` or `unavailable`.
+Timestamps are Unix seconds. Only `scheduled_for` represents a scheduled
+time. A watch can include `forecast_window`, `reset_chance_percent` and
+`expires_at`. A failed check leaves the account result and exit code intact.
+The integration follows the [Token Monitor forecast reference](https://github.com/Javis603/token-monitor/blob/5cc1981ce4f25d44aa77bc53ac9dd409b7eea7bd/src/electron/providers/codex/resetForecast.js).
+
+### Claude Code
+
 On macOS with Claude Code **2.1.358**, PulseBar sends a single experimental
 stream-json control request, get_usage with skip_behaviors true. This skips
 transcript analysis. The -p flag selects the stream transport. There is no text

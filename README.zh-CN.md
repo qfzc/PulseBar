@@ -58,6 +58,10 @@
 
 硬件监测无需登录。要查看订阅，请先安装对应官方 CLI 并在其中登录。PulseBar 通过本机 CLI 查询服务，可能产生网络访问，不发送模型提示，也没有遥测。Claude Code 额度查询需要受支持的 Unix 版本。Antigravity 的 Claude/GPT 是共享模型组。空缺窗口用横线表示，不代表额度耗尽。
 
+从源码构建后，可在 **Codex → 额外重置预测** 查看 [Codex Resets](https://codex-resets.com/zh-CN) 跟踪的公开预告。已安排的重置会显示本地时间和倒计时，预测信号则按来源提供的信息显示概率和有效期。信号到期不代表额度重置。个人 5 小时和每周额度、概览底部的「下次重置」仍以官方 CLI 为准。
+
+此功能默认关闭。也可在 `config.toml` 顶层设置 `codex_reset_forecast = true`。开启后，桌面端和 `pulsebar status` 会在 Codex 监控启用时查询第三方公开接口，不发送账号信息或凭据。`status --json` 将预测单列为 `reset_forecast`，保留原有的 `subscription` 字段。
+
 在 **设置 → 菜单栏** 固定、移除或重排指标。在 **通用** 关闭不需要的监测。
 配置文件为 `~/.config/pulsebar/config.toml`。`PULSEBAR_HOME` 只隔离 PulseBar 配置和插件，不隔离官方登录。
 参阅[示例配置](examples/config.toml)、[订阅来源](docs/subscriptions.md)和[完整配置说明](README.md#configuration)。

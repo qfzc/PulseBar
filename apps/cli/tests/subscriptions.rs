@@ -77,6 +77,7 @@ esac
 "#,
     );
     let rows: Value = serde_json::from_str(&run(d, "", true)).unwrap();
+    assert!(rows[1].get("reset_forecast").is_none());
     assert_eq!(rows[0]["subscription"]["seven_day"]["used_percent"], 17.);
     assert_eq!(
         rows[0]["subscription"]["five_hour"]["remaining_percent"],

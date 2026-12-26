@@ -1,5 +1,9 @@
 use pulsebar_core::i18n::{msg, tr};
 use pulsebar_core::{Card, Snapshot, Status};
+use pulsebar_plugins_ai::{
+    codex_forecast::{Forecast, Level, ResetType, Signal},
+    subscriptions::CODEX,
+};
 use std::io::IsTerminal;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -77,7 +81,76 @@ fn pair(out: &mut String, label: &str, value: &str, w: usize) {
         ))
     }
 }
-pub fn render(data: &[Snapshot], width: usize) -> String {
+fn forecast_rows(f: &Forecast, mut emit: impl FnMut(&str, String)) {
+    let local = |t| {
+        chrono::DateTime::from_timestamp(t, 0)
+            .map(|dt| {
+                dt.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M %:z")
+                    .to_string()
+            })
+            .unwrap_or_else(|| tr("Unknown").into())
+    };
+    match &f.signal {
+        Signal::Scheduled {
+            scheduled_for,
+            reset_type,
+        } => {
+            let credit = *reset_type == Some(ResetType::Banked);
+            let description = match scheduled_for {
+                Some(t) if *t > chrono::Utc::now().timestamp() => msg(
+                    if credit {
+                        "Credit by {}"
+                    } else {
+                        "Extra reset by {}"
+                    },
+                    &[&local(*t)],
+                ),
+                Some(_) => tr("Awaiting confirmation").into(),
+                None => tr(if credit {
+                    "Credit scheduled"
+                } else {
+                    "Extra reset scheduled"
+                })
+                .into(),
+            };
+            emit(tr("Forecast"), description);
+        }
+        Signal::Watch {
+            level,
+            reset_chance_percent,
+            forecast_window,
+            expires_at,
+        } => {
+            let level = match level {
+                Level::Strong => tr("Strong signal"),
+                Level::Elevated => tr("Elevated signal"),
+            };
+            let summary = reset_chance_percent.map_or_else(
+                || level.to_owned(),
+                |n| msg("{}, {}% chance", &[level, &n.to_string()]),
+            );
+            emit(tr("Forecast"), summary);
+            if let Some(window) = forecast_window {
+                emit(tr("Forecast window"), window.clone());
+            }
+            emit(tr("Signal expiry"), local(*expires_at));
+        }
+        Signal::Inactive => emit(tr("Forecast"), tr("No active forecast").into()),
+        Signal::Unavailable => emit(tr("Forecast"), tr("Unavailable").into()),
+    }
+    if let Some(last) = f.latest_reset {
+        let what = if last.reset_type == Some(ResetType::Banked) {
+            "Last credit"
+        } else {
+            "Last reset"
+        };
+        emit(tr(what), local(last.announced_at));
+    }
+    emit(tr("Third party"), tr(f.source).into());
+}
+
+pub fn render(data: &[Snapshot], width: usize, forecast: Option<&Forecast>) -> String {
     let mut out = String::new();
     if data.is_empty() {
         return wrap(tr("No active monitors"), width).join("\n") + "\n";
@@ -165,6 +238,11 @@ pub fn render(data: &[Snapshot], width: usize) -> String {
             }
             emit(tr("Source"), r.source);
             emit(tr("Sampled (Unix)"), r.sampled_at.to_string());
+            if s.id == CODEX
+                && let Some(f) = forecast
+            {
+                forecast_rows(f, emit);
+            }
             continue;
         }
         for card in &s.cards {
@@ -253,7 +331,7 @@ fn multilingual_wrap_preserves_readings() {
         ],
     }];
     for width in [12, 25, 26, 42, 96] {
-        let rendered = render(&data, width);
+        let rendered = render(&data, width, None);
         assert!(rendered.lines().all(|l| l.width() <= width));
         let compact = rendered.replace([' ', '\n', '|'], "");
         for expected in [
@@ -264,6 +342,42 @@ fn multilingual_wrap_preserves_readings() {
             assert!(compact.contains(expected))
         }
     }
-    assert!(render(&data, 42).contains("余额           |"));
-    assert!(render(&data, 38).contains("1234567890123456789 quota"));
+    assert!(render(&data, 42, None).contains("余额           |"));
+    assert!(render(&data, 38, None).contains("1234567890123456789 quota"));
+}
+
+#[test]
+fn forecast_never_fills_missing_personal_windows() {
+    let data = [Snapshot {
+        id: CODEX.into(),
+        name: "Codex".into(),
+        summary: String::new(),
+        cards: vec![
+            pulsebar_core::metric("Source", "codex-app-server", ""),
+            pulsebar_core::warning("Availability", "login_required"),
+        ],
+    }];
+    let f = Forecast {
+        source: pulsebar_plugins_ai::codex_forecast::PAGE,
+        sampled_at: 1_800_000_000,
+        latest_reset: None,
+        stale: false,
+        signal: Signal::Watch {
+            level: Level::Strong,
+            reset_chance_percent: Some(75),
+            forecast_window: None,
+            expires_at: 1_800_000_120,
+        },
+    };
+    let output = render(&data, 96, Some(&f));
+    for label in [
+        "Sign in to the CLI, then refresh",
+        "75% chance",
+        "Signal expiry",
+        f.source,
+    ] {
+        assert!(output.contains(label));
+    }
+    assert!(!output.contains("Reset (Unix)"));
+    assert!(!render(&data, 96, None).contains("Forecast"));
 }

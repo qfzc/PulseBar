@@ -3425,6 +3425,7 @@ dependencies = [
 name = "pulsebar-cli"
 version = "0.2.16"
 dependencies = [
+ "chrono",
  "libc",
  "pulsebar-core",
  "pulsebar-plugins-ai",

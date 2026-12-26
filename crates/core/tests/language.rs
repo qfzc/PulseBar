@@ -17,12 +17,22 @@ fn reload_language() {
     std::fs::write(&file,"tray=['sys-core','@memory']\npanel_order=['@memory','sys-core']\n[appearance]\nlight=true # keep").unwrap();
     let old = Config::read().unwrap();
     assert!(old.appearance.language.is_empty());
+    Config::edit(|c| c.codex_reset_forecast = true).unwrap();
     for (language, label) in [("zh-CN", "每周"), ("en", "Weekly")] {
         Config::edit(|c| c.appearance.language = language.into()).unwrap();
         let new = Config::read().unwrap();
         assert_eq!(new.appearance.language, language);
+        assert!(new.codex_reset_forecast);
         assert!(i18n::select(&new.appearance.language));
         assert_eq!(i18n::tr("Weekly"), label);
+        assert_eq!(
+            i18n::msg("Extra reset by {}", &["08:05"]),
+            if language == "en" {
+                "Extra reset by 08:05"
+            } else {
+                "08:05 前额外重置"
+            }
+        );
         assert_eq!(i18n::card_text("external/example", "Weekly"), "Weekly");
         assert_eq!(
             i18n::msg("{} · Today", &["Demo {}"]),

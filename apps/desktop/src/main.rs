@@ -5,7 +5,7 @@ use pulsebar_core::i18n::{self, msg, tr};
 mod dashboard;
 #[cfg(target_os = "macos")]
 mod history;
-use dashboard::{connection, view};
+use dashboard::{connection, forecast, view};
 mod position;
 mod probe;
 #[cfg(target_os = "macos")]
@@ -25,6 +25,7 @@ enum Msg {
     Open,
     Present,
     Connection(connection::Event),
+    Forecast(forecast::Event),
     Displays,
     #[cfg(windows)]
     Positioned,
@@ -95,6 +96,7 @@ struct App {
     focus_epoch: u64,
     refresh: u64,
     connection: connection::State,
+    forecast: forecast::State,
     checking: std::collections::BTreeSet<String>,
     quota_hover: Option<(String, String)>,
     panel_limit: Size,
@@ -445,6 +447,7 @@ fn boot(now: std::time::Instant) -> (App, Task<Msg>) {
             focus_epoch: 0,
             refresh: 0,
             connection: Default::default(),
+            forecast: Default::default(),
             checking: Default::default(),
             quota_hover: None,
             panel_limit: position::DEFAULT,
@@ -697,7 +700,11 @@ fn update(a: &mut App, m: Msg) -> Task<Msg> {
         })
     };
     let old = deadline(a);
+    let configured = matches!(m, Msg::Loaded(..) | Msg::Preferences(_));
     let mut task = handle(a, m);
+    if configured {
+        task = Task::batch([task, forecast::configure(a)]);
+    }
     if let Some((ref key, _)) = deadline(a)
         && deadline(a) != old
     {
@@ -715,6 +722,9 @@ fn update(a: &mut App, m: Msg) -> Task<Msg> {
     task
 }
 fn request_refresh(a: &mut App, id: &str) {
+    if id == pulsebar_plugins_ai::subscriptions::CODEX {
+        a.forecast.refresh();
+    }
     let subscription = dashboard::is_subscription(id);
     if subscription && (!a.data.contains_key(id) || a.checking.contains(id)) {
         return;
@@ -763,6 +773,7 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             }
         }
         Msg::Connection(e) => return connection::handle(a, e),
+        Msg::Forecast(e) => return forecast::handle(a, e),
         Msg::SystemTheme(light) => {
             a.system_light = light;
             if diagnostic("--probe") {

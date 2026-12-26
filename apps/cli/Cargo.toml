@@ -6,6 +6,7 @@ license="MIT"
 [dependencies]
 tokio={version="1",features=["rt-multi-thread","macros","process","io-util","time","sync"]}
 serde_json="1"
+chrono="0.4"
 pulsebar-core={path="../../crates/core"}
 pulsebar-plugins-ai={path="../../crates/plugins-ai"}
 pulsebar-plugins-sys={path="../../crates/plugins-sys"}

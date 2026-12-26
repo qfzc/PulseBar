@@ -1,6 +1,7 @@
 mod table;
 use pulsebar_core::i18n::{self, msg, tr};
 use pulsebar_core::*;
+use pulsebar_plugins_ai::{codex_forecast, subscriptions::CODEX};
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -64,12 +65,16 @@ async fn main() {
         Config::default()
     });
     let mut tasks = tokio::task::JoinSet::new();
+    let mut forecast = None;
     for mut p in pulsebar_plugins_sys::plugins()
         .into_iter()
         .chain(pulsebar_plugins_ai::plugins(&cfg))
         .chain(external(&cfg))
     {
         if !cfg.disabled.iter().any(|id| id == p.id()) {
+            if p.id() == CODEX && cfg.codex_reset_forecast {
+                forecast = Some(tokio::spawn(codex_forecast::refresh(None)));
+            }
             tasks.spawn(async move { (p.snapshot().await, p.credential_failure()) });
         }
     }
@@ -84,6 +89,13 @@ async fn main() {
         data.push(snapshot)
     }
     data.sort_by(|a, b| a.id.cmp(&b.id));
+    let forecast = match forecast {
+        Some(task) => task
+            .await
+            .ok()
+            .map(|(f, _)| f.at(chrono::Utc::now().timestamp())),
+        None => None,
+    };
     if args.len() == 2 {
         let rows: Vec<_> = data
             .iter()
@@ -91,6 +103,11 @@ async fn main() {
                 let mut row = serde_json::json!(s);
                 if let Some(r) = pulsebar_plugins_ai::subscriptions::reading(s) {
                     row["subscription"] = serde_json::json!(r);
+                }
+                if s.id == CODEX
+                    && let Some(f) = &forecast
+                {
+                    row["reset_forecast"] = serde_json::json!(f);
                 }
                 row
             })
@@ -101,7 +118,10 @@ async fn main() {
         }
         return;
     }
-    print!("{}", table::render(&data, table::width()));
+    print!(
+        "{}",
+        table::render(&data, table::width(), forecast.as_ref())
+    );
     if failed {
         std::process::exit(1)
     }

@@ -35,7 +35,12 @@ fn local(t: i64) -> String {
         )
     }
 }
-fn countdown(seconds: i64) -> String {
+pub(super) fn local_minute(t: i64) -> String {
+    local(t)
+        .rsplit_once(':')
+        .map_or_else(|| tr("Unknown").into(), |(short, _)| short.to_owned())
+}
+pub(super) fn countdown(seconds: i64) -> String {
     if seconds <= 0 {
         return tr("Expired").into();
     }
@@ -294,6 +299,9 @@ pub(super) fn table_height(a: &App, keys: &[String]) -> f32 {
     let mut height = 39.;
     for id in keys {
         height += 29.;
+        if id == CODEX && a.config.codex_reset_forecast {
+            height += forecast::ROW_HEIGHT;
+        }
         if let Some(r) = a
             .data
             .get(id)
@@ -425,7 +433,10 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                     border: border::rounded(8),
                     ..Default::default()
                 }),
-        )
+        );
+        if id == CODEX && a.config.codex_reset_forecast {
+            body = body.push(forecast::row(a, p, clock));
+        }
     }
     container(body)
         .padding(iced::Padding {
@@ -551,9 +562,7 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         msg("in {}", &[&countdown(t - now())])
     } else {
         // With only subscription monitors the next sample may be minutes away.
-        local(t)
-            .rsplit_once(':')
-            .map_or_else(|| tr("Unknown").into(), |(short, _)| short.to_owned())
+        local_minute(t)
     };
     let line = row![
         p.icon(Icon::Clock, p.sub, 15.),
@@ -576,14 +585,15 @@ pub(super) fn height(a: &App, id: &str) -> f32 {
     if a.connection.editing(id) {
         return a.connection.height() + 36.;
     }
+    let extra = if id == CODEX { forecast::height(a) } else { 0. };
     let Some(r) = a.data.get(id).and_then(reading).filter(|r| r.available) else {
-        return 248.;
+        return 248. + extra;
     };
     let h = groups(id, &r)
         .iter()
         .map(|g| 46. + 56. * (g.slots.iter().flatten().count() + g.other.len()) as f32)
         .sum::<f32>();
-    (h + 142.).min(480.)
+    (h + 142. + extra).min(480.)
 }
 fn pin_key(id: &str, key: &str) -> Option<String> {
     match id {
@@ -723,6 +733,9 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
         ))
     } else {
         body = body.push(wrap(p, text(tr("Checking limits…")).color(p.sub).size(13)))
+    }
+    if id == CODEX {
+        body = body.push(forecast::detail(a, p));
     }
     let busy = a.checking.contains(id) || !a.data.contains_key(id);
     let waiting = a.connection.waiting(id);

@@ -2,6 +2,7 @@ mod overview;
 mod tray;
 use overview::{divider, overview, pin};
 pub(crate) mod connection;
+pub(crate) mod forecast;
 mod subscriptions;
 pub(super) fn is_subscription(id: &str) -> bool {
     subscriptions::matches_id(id)
