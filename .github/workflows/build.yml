@@ -1,0 +1,68 @@
+name: Package
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libgtk-3-dev libayatana-appindicator3-dev libssl-dev libxdo-dev
+      - run: cargo test --locked --workspace --target ${{ matrix.target }}
+      - run: cargo build --locked --release --workspace --target ${{ matrix.target }}
+      - if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          mkdir package
+          python3 scripts/package.py --target ${{ matrix.target }} --output package
+          python3 scripts/package_regression.py package/*.zip
+      - if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir package
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" scripts/notices.py stage package ${{ matrix.target }}
+          cp README.md TRY.md examples/config.toml package/
+          cp -R examples package/
+          cd target/${{ matrix.target }}/release
+          for bin in pulsebar pulsebar-desktop; do
+            if test -f "$bin.exe"; then cp "$bin.exe" ../../../package/; else cp "$bin" ../../../package/; fi
+          done
+          cd ../../../package
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # upload-artifact resets execute bits. Preserve both tools and examples/clock.
+            test -x pulsebar && test -x pulsebar-desktop && test -x examples/clock
+            tar -czf ../pulsebar-linux.tar.gz pulsebar pulsebar-desktop README.md TRY.md LICENSE ThirdPartyNotices config.toml examples
+            mv ../pulsebar-linux.tar.gz .
+            mkdir ../verify
+            tar -xzf pulsebar-linux.tar.gz -C ../verify
+            cd ..
+            "$py" scripts/notices.py verify verify ${{ matrix.target }}
+          else
+            test -s pulsebar.exe && test -s pulsebar-desktop.exe
+            cd ..
+            "$py" scripts/notices.py verify package ${{ matrix.target }}
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulsebar-${{ matrix.target }}
+          if-no-files-found: error
+          path: package/

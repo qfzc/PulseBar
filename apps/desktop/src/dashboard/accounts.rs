@@ -1,0 +1,306 @@
+use super::*;
+use crate::account::Event as E;
+use iced::widget::column;
+use pulsebar_plugins_ai::accounts::supported;
+pub(super) fn chip(p: Ink, title: &'static str, msg: Option<Msg>, on: bool) -> El<'static> {
+    button(text(title).size(12).font(bold()))
+        .padding([6, 9])
+        .on_press_maybe(msg)
+        .style(move |_, status| {
+            let color = if title == "Remove" { p.warn } else { p.cyan };
+            let active = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(
+                    alpha(
+                        if on { color } else { p.sub },
+                        if active {
+                            0.17
+                        } else if on {
+                            0.14
+                        } else {
+                            0.09
+                        },
+                    )
+                    .into(),
+                ),
+                text_color: if status == button::Status::Disabled {
+                    p.sub
+                } else if on {
+                    color
+                } else {
+                    p.fg
+                },
+                border: border::rounded(8),
+                ..Default::default()
+            }
+        })
+        .into()
+}
+pub(super) fn save(p: Ink, d: &account::Draft, blocked: bool) -> El<'static> {
+    chip(
+        p,
+        if d.busy {
+            "Saving…"
+        } else if d.confirm {
+            "Remove"
+        } else {
+            "Save"
+        },
+        (!blocked && !d.busy).then_some(Msg::Account(E::Save)),
+        true,
+    )
+}
+pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
+    use widget::text_input;
+    let mut col = Column::new().spacing(9);
+    if d.conflict(&a.config) {
+        col = col.push(
+            text("Changed on disk. Cancel and reopen to use the latest account.")
+                .size(13)
+                .color(p.warn),
+        );
+    } else if let Some(err) = d.error {
+        col = col.push(text(err).size(13).color(p.warn))
+    }
+    if d.confirm {
+        return col.push(wrap(p,column![
+ text("Remove this account?").font(bold()).size(15).color(p.fg),
+ text(d.before.as_ref().map(|s|s.name.clone()).unwrap_or_default()).shaping(text::Shaping::Advanced).wrapping(text::Wrapping::Glyph).color(p.violet).size(14),
+ text("Monitoring and menu pins will stop. Shared credentials stay in your system store.").size(13).color(p.sub),
+ chip(p,"Keep account",Some(Msg::Account(E::Confirm(false))),false),
+].spacing(10))).into();
+    }
+    let mut types = iced::widget::Row::new().spacing(6);
+    for kind in ["new-api", "sub2api", "one-api"] {
+        types = types.push(chip(
+            p,
+            kind,
+            Some(Msg::Account(E::Provider(kind))),
+            d.provider == kind,
+        ))
+    }
+    col = col.push(types);
+    if d.before.as_ref().is_some_and(|s| s.kind != d.provider) {
+        col=col.push(text("Saving resets custom paths, user ID, credentials and the old alert. Enter new values below.").size(12).color(p.warn));
+    }
+    let same = d
+        .before
+        .as_ref()
+        .filter(|s| s.url == d.fields[1] && s.kind == d.provider);
+    let hint = |index: usize, configured: bool, optional| {
+        if !configured {
+            return optional;
+        }
+        match d.checks.map(|r| r[index]) {
+            None => "Checking local store…",
+            Some(Ok(true)) => "Verified · blank keeps it",
+            Some(Ok(false)) => optional,
+            Some(Err(issue)) => issue.hint(),
+        }
+    };
+    for (i, (label, hint)) in [
+        ("Account name", "Personal"),
+        ("Service base URL", "https://api.example.org"),
+        ("User ID", "Optional numeric ID"),
+        (
+            "Access token",
+            hint(
+                0,
+                same.is_some_and(|s| s.key_ref.is_some()),
+                "Bearer token, if needed",
+            ),
+        ),
+        (
+            "Cookie",
+            hint(
+                1,
+                same.is_some_and(|s| s.cookie_ref.is_some()),
+                "Session cookie, if needed",
+            ),
+        ),
+        (
+            if d.provider == "sub2api" {
+                "Low balance  ·  provider units"
+            } else {
+                "Low balance  ·  quota"
+            },
+            "Off until a limit is entered",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let field = text_input(hint, &d.fields[i])
+            .id(format!("field-{i}"))
+            .secure(i == 3 || i == 4)
+            .size(14)
+            .padding([7, 10])
+            .on_input(move |v| Msg::Account(E::Input(i, v)))
+            .on_submit(Msg::Account(if i == 5 { E::Save } else { E::Next(false) }))
+            .style(move |_, status| text_input::Style {
+                background: alpha(p.pane, 0.92).into(),
+                border: border::rounded(9).width(1).color(
+                    if matches!(status, text_input::Status::Focused) {
+                        p.cyan
+                    } else if p.light {
+                        rgb(0x788699)
+                    } else {
+                        rgb(0x78879d)
+                    },
+                ),
+                icon: p.sub,
+                placeholder: p.sub,
+                value: p.fg,
+                selection: alpha(p.cyan, 0.35),
+            });
+
+        col = col.push(column![section(p, label), field].spacing(3))
+    }
+    col = col.push(
+        text("Credentials stay in the system store. Changing provider or URL clears both inputs.")
+            .size(12)
+            .color(p.sub),
+    );
+    if d.before.is_some() {
+        col = col.push(chip(
+            p,
+            "Remove account…",
+            Some(Msg::Account(E::Confirm(true))),
+            false,
+        ))
+    }
+    col.into()
+}
+pub(super) fn list(a: &App, p: Ink) -> El<'static> {
+    let draft = a
+        .editor
+        .as_ref()
+        .map(|d| d.before.as_ref().map(|s| s.name.clone()));
+    let mut col = column![
+        row![
+            p.icon(Icon::Wallet, p.violet, 17.),
+            text("AI accounts")
+                .font(bold())
+                .size(14)
+                .color(p.fg)
+                .width(Fill),
+            chip(
+                p,
+                if draft.is_some() { "Resume" } else { "+ Add" },
+                Some(Msg::Account(E::Edit(draft.clone().flatten()))),
+                true
+            )
+        ]
+        .align_y(Alignment::Center)
+        .spacing(7)
+    ]
+    .spacing(9);
+    let mut empty = true;
+    for s in a.config.sources.iter().filter(|s| supported(s)) {
+        empty = false;
+        let id = format!("ai-proxy/{}", s.name);
+        let enabled = !a.config.disabled.contains(&id);
+        let mut group = column![
+            row![
+                text(detail_title(&a.config, &s.name, a.panel_limit.width))
+                    .shaping(text::Shaping::Advanced)
+                    .size(14)
+                    .font(bold())
+                    .width(Fill)
+                    .color(p.fg),
+                chip(
+                    p,
+                    "Edit",
+                    draft
+                        .as_ref()
+                        .is_none_or(|d| d.as_ref() == Some(&s.name))
+                        .then(|| Msg::Account(E::Edit(Some(s.name.clone())))),
+                    false
+                ),
+                switch(p, enabled, Msg::Toggle(id.clone()))
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6);
+        let mut status = s.kind.clone();
+        let mut details = Column::new().spacing(4);
+        if !enabled {
+            status.push_str("  ·  Paused")
+        } else if let Some(snapshot) = a.data.get(&id) {
+            for c in &snapshot.cards {
+                if let Card::MetricValue {
+                    label, value, unit, ..
+                } = c
+                    && label != "Reset"
+                {
+                    if label == "Balance" {
+                        status.push_str(&format!("  ·  Balance  {value} {unit}"))
+                    } else {
+                        details = details.push(
+                            text(if label == "Unknown" {
+                                value.clone()
+                            } else {
+                                format!("{label}   {value} {unit}")
+                            })
+                            .size(12)
+                            .color(if label == "Unknown" || label == "Retry at" {
+                                p.warn
+                            } else {
+                                p.sub
+                            })
+                            .wrapping(text::Wrapping::Glyph),
+                        );
+                    }
+                }
+            }
+        } else {
+            status.push_str("  ·  Connecting…")
+        }
+        group = group.push(
+            text(status)
+                .size(13)
+                .color(p.sub)
+                .wrapping(text::Wrapping::Glyph),
+        );
+        group = group.push(details);
+        let mut pins = iced::widget::Row::new()
+            .spacing(6)
+            .align_y(Alignment::Center);
+        for (label, k) in [("Balance", id.clone()), ("Today", format!("@today:{id}"))] {
+            let selected = a.config.tray.contains(&k);
+            pins = pins.push(chip(
+                p,
+                label,
+                (selected || enabled).then_some(Msg::Tray(k)),
+                selected,
+            ))
+        }
+        group = group.push(
+            row![
+                p.icon(Icon::Pin, p.sub, 15.),
+                pins,
+                Space::with_width(Fill),
+                chip(
+                    p,
+                    "Retry",
+                    enabled.then_some(Msg::Action(id, String::new())),
+                    false
+                )
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        );
+        col = col.push(Space::with_height(1)).push(group);
+    }
+    col = col.push(
+        text(if empty {
+            "Add a provider to track balance and spending."
+        } else {
+            "Pin Balance or Today to the menu bar."
+        })
+        .size(12)
+        .color(p.sub),
+    );
+    wrap(p, col)
+}

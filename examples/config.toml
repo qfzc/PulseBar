@@ -1,0 +1,56 @@
+tray = ["sys-core"]
+disabled = []
+external = []
+# memory_alert = 90
+# cpu_alert = 90
+# vram_alert = 90
+[appearance]
+# Omit light to follow the system. Use true for light or false for dark.
+reduce_transparency = false
+
+# [[sources]]
+# name = "Team"
+# kind = "new-api"
+# url = "https://gateway.example.org"
+# key_ref = "team-access"
+# user_id = "123"
+# balance_alert = 10000 # raw quota
+
+# [[sources]]
+# name = "Development"
+# kind = "ollama"
+# url = "http://127.0.0.1:11434"
+
+# [[sources]]
+# name = "Local"
+# kind = "codex"
+# path = "/absolute/path/to/session.jsonl" # or a directory containing JSONL files
+# input_per_million = 1.0
+# output_per_million = 4.0
+
+# [[sources]]
+# name = "Lab"
+# kind = "exporter"
+# url = "https://gpu.example.org/metrics"
+
+# [[sources]]
+# name = "Gateway"
+# kind = "custom"
+# url = "https://gateway.example.org/account"
+# key_ref = "gateway-access"
+# balance = "$.account.remaining"
+# today = "$.usage.today"
+# reset = "$.usage.reset_unix_seconds"
+
+# [[sources]]
+# name = "Personal"
+# kind = "sub2api"
+# url = "https://sub.example.org"
+# key_ref = "personal-session"
+# Optional cookie_ref contains a reference, never the Cookie header itself.
+# cookie_ref = "personal-cookie"
+
+# Optional top-level keys. Place these before [appearance] to use them.
+# tray_graphs = true
+# panel_order = ["@memory", "sys-core", "gpu-local", "@network", "@disk"]
+# panel_hidden = ["@disk"]

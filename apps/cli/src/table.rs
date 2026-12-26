@@ -1,0 +1,234 @@
+use pulsebar_core::{Card, Snapshot, Status};
+use std::io::IsTerminal;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+pub fn width() -> usize {
+    let mut cols = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(96);
+    if std::io::stdout().is_terminal() {
+        #[cfg(unix)]
+        unsafe {
+            let mut size: libc::winsize = std::mem::zeroed();
+            if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) == 0 && size.ws_col > 0
+            {
+                cols = usize::from(size.ws_col)
+            }
+        }
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Console::*;
+            let mut info = std::mem::zeroed();
+            if GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &mut info) != 0 {
+                cols = (info.srWindow.Right - info.srWindow.Left + 1) as usize
+            }
+        }
+    }
+    cols.clamp(8, 160)
+}
+fn wrap(value: &str, limit: usize) -> Vec<String> {
+    let mut result = vec![];
+    let mut line = String::new();
+    for word in value.split_whitespace() {
+        if !line.is_empty() {
+            if line.width() + 1 + word.width() > limit {
+                result.push(std::mem::take(&mut line));
+            } else {
+                line.push(' ')
+            }
+        }
+        for g in word.graphemes(true) {
+            let part = if g.chars().any(char::is_control) {
+                " "
+            } else {
+                g
+            };
+            if line.width() + part.width() > limit && !line.is_empty() {
+                result.push(std::mem::take(&mut line))
+            }
+            line.push_str(part);
+        }
+    }
+    result.push(line);
+    result
+}
+fn pair(out: &mut String, label: &str, value: &str, w: usize) {
+    if w < 26 {
+        for x in wrap(label, w) {
+            out.push_str(&format!("{x}\n"))
+        }
+        for x in wrap(value, w - 2) {
+            out.push_str(&format!("  {x}\n"))
+        }
+        return;
+    }
+    let left = (w / 3).min(w.saturating_sub(28).clamp(10, 26));
+    let l = wrap(label, left);
+    let r = wrap(value, w - left - 3);
+    for i in 0..l.len().max(r.len()) {
+        let key = l.get(i).map_or("", String::as_str);
+        let val = r.get(i).map_or("", String::as_str);
+        out.push_str(&format!(
+            "{key}{} | {val}\n",
+            " ".repeat(left.saturating_sub(key.width()))
+        ))
+    }
+}
+pub fn render(data: &[Snapshot], width: usize) -> String {
+    let mut out = String::new();
+    if data.is_empty() {
+        return wrap("No active monitors", width).join("\n") + "\n";
+    }
+    for s in data {
+        if !out.is_empty() {
+            out.push('\n')
+        }
+        for part in wrap(&format!("[{}]", s.name), width) {
+            out.push_str(&part);
+            out.push('\n')
+        }
+        if width >= 26 {
+            pair(&mut out, "Metric", "Reading", width)
+        }
+        out.push_str(&"-".repeat(width));
+        out.push('\n');
+        let mut emit = |k: &str, v: String| {
+            pair(
+                &mut out,
+                k,
+                if v.trim().is_empty() {
+                    "Unknown"
+                } else {
+                    v.trim()
+                },
+                width,
+            )
+        };
+        if s.cards.is_empty() {
+            emit("Status", "Unknown".into())
+        }
+        if let Some(r) = pulsebar_plugins_ai::subscriptions::reading(s) {
+            for (key, w) in [("5h", r.five_hour.as_ref()), ("7d", r.seven_day.as_ref())]
+                .into_iter()
+                .filter(|_| r.source != "agy-usage")
+                .chain(r.additional.iter().map(|(k, w)| (k.as_str(), Some(w))))
+            {
+                if let Some(w) = w {
+                    if let Some(left) = w.count_label() {
+                        emit(key, format!("{left} remaining"));
+                    }
+                    if !w.count_only() {
+                        emit(
+                            key,
+                            format!(
+                                "{:.2}% used, {:.2}% remaining",
+                                w.used_percent, w.remaining_percent
+                            ),
+                        );
+                    }
+                    if let Some(t) = w.resets_at {
+                        emit("Reset (Unix)", t.to_string())
+                    }
+                } else {
+                    emit(key, "Unavailable".into())
+                }
+            }
+            if let Some(e) = r.error {
+                emit("Status", e)
+            }
+            if let Some(p) = r.plan {
+                emit("Plan", p)
+            }
+            emit("Source", r.source);
+            emit("Sampled (Unix)", r.sampled_at.to_string());
+            continue;
+        }
+        for card in &s.cards {
+            match card {
+                Card::MetricValue {
+                    label,
+                    value,
+                    unit,
+                    status,
+                } => {
+                    let state = match status {
+                        Status::Normal => "",
+                        Status::Warn => "WARN ",
+                        Status::Alert => "ALERT ",
+                    };
+                    let value = if value.trim().is_empty() {
+                        "Unknown"
+                    } else {
+                        value
+                    };
+                    emit(
+                        if label == "Unknown" { "Status" } else { label },
+                        format!("{state}{value} {unit}"),
+                    )
+                }
+                Card::ProgressBar {
+                    label,
+                    used,
+                    total,
+                    unit,
+                    reset_hint,
+                } => {
+                    emit(
+                        label,
+                        if used.is_finite() && total.is_finite() && *total > 0. {
+                            format!("{used:.2} / {total:.2} {unit}")
+                        } else {
+                            "Unknown".into()
+                        },
+                    );
+                    if let Some(h) = reset_hint {
+                        emit("Reset", h.clone())
+                    }
+                }
+                Card::Sparkline {
+                    label,
+                    current_text,
+                    ..
+                } => emit(label, current_text.clone()),
+                Card::StatusList { items } => {
+                    if items.is_empty() {
+                        emit("Status", "No items".into())
+                    }
+                    for item in items {
+                        emit(&item.title, format!("{} {}", item.subtitle, item.badge))
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+#[test]
+fn multilingual_wrap_preserves_readings() {
+    let data = [Snapshot {
+        id: "id".into(),
+        summary: String::new(),
+        name: "测试账号Alpha".repeat(8),
+        cards: vec![
+            pulsebar_core::metric("余额", "1234567890123456789", "quota"),
+            pulsebar_core::metric("Today", "Unknown", ""),
+            pulsebar_core::metric("Unknown", "Authentication required", ""),
+        ],
+    }];
+    for width in [12, 25, 26, 42, 96] {
+        let rendered = render(&data, width);
+        assert!(rendered.lines().all(|l| l.width() <= width));
+        let compact = rendered.replace([' ', '\n', '|'], "");
+        for expected in [
+            "1234567890123456789quota",
+            "TodayUnknown",
+            "Authenticationrequired",
+        ] {
+            assert!(compact.contains(expected))
+        }
+    }
+    assert!(render(&data, 42).contains("余额           |"));
+    assert!(render(&data, 38).contains("1234567890123456789 quota"));
+}

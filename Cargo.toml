@@ -1,0 +1,19 @@
+[workspace]
+members=["crates/*","apps/*"]
+resolver="2"
+[profile.release]
+opt-level="s"
+strip=true
+panic="abort"
+
+# Raster work dominates open-panel CPU. Optimize the pixel loops while
+# keeping the workspace's size-oriented release profile elsewhere.
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+
+# Iced 0.13 hides winit's EventLoopBuilder. See vendor/iced_winit/PULSEBAR.md.
+[patch.crates-io]
+iced_winit = { path = "vendor/iced_winit" }

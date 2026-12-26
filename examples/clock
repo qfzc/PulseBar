@@ -1,0 +1,3 @@
+#!/bin/sh
+read -r request || exit 1
+printf '[{"type":"MetricValue","label":"Clock","value":"%s","unit":"UTC"}]\n' "$(date -u +%H:%M)"

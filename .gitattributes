@@ -1,0 +1,3 @@
+/LICENSE -text
+/vendor/iced_winit/LICENSE -text
+/third-party/*LICENSE* -text

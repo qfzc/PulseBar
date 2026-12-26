@@ -1,0 +1,282 @@
+# PulseBar
+
+Native Rust tray monitor and headless CLI. MIT licensed. English UI. No telemetry.
+Use stable Rust and Cargo. Linux desktop builds require GTK 3, AppIndicator, xdo
+and OpenSSL development packages. See the Package workflow for Ubuntu.
+
+```sh
+cargo build --release --locked
+target/release/pulsebar-desktop --show
+cargo run --release -p pulsebar-cli -- status --json
+```
+
+Omit `--show` to start hidden. Click the tray icon to toggle the dashboard.
+On Linux use Show PulseBar from the indicator menu. Right-click for settings,
+refresh or quit. Run `pulsebar status` for text.
+CLI takes a fresh sample using the same plugin code. It requires no GUI.
+An invalid configuration exits with code 2. JSON mode reports
+`{"error":"invalid_config"}`. The running dashboard retains its last valid setup.
+
+## Configuration
+
+Desktop initializes `~/.config/pulsebar/config.toml` on first use. Set
+`PULSEBAR_HOME` to isolate all configuration and plugin discovery.
+See [example](examples/config.toml). An invalid reload keeps the running jobs.
+Settings edit selected keys and replace the file atomically, preserving unrelated
+tables and comments. A changed or invalid document blocks a conflicting write.
+Pin any number of readings in Settings → Menu bar. The menu bar, overview and running monitors
+have separate controls. An empty tray list keeps just the icon. Existing IDs
+still work. Use `sys-core` for CPU, `gpu-local` for GPU, `@memory`, `@disk`,
+`@network`, `ai-proxy/NAME` for an account balance and
+`@today:ai-proxy/NAME` for daily usage. Two metrics may share a monitor.
+Network rates use K, M and G for KiB/s, MiB/s and GiB/s. On macOS, enable
+`tray_graphs` for compact history bars. Other desktops use the tooltip
+or tray menu. Disabled sources stop collecting and disappear from summaries.
+Use the Menu bar arrows to change priority. With multiple readings, a compact
+two-line status item shows as many complete readings as fit. +N indicates
+overflow. Click +N more in the panel header to open Settings → Menu bar.
+This lists every pin with its value, including those
+that do not fit. macOS reserves space for app menus and the camera area.
+In very tight spaces the icon can stand alone. The settings preview preserves the status item’s
+line breaks. Drag the horizontal scrollbar to see the rest of a wide title.
+
+```toml
+tray = ["sys-core", "@network"]
+tray_graphs = true
+panel_order = ["@memory", "sys-core", "gpu-local"]
+panel_hidden = ["@disk"]
+```
+
+Omitted items follow the ordered items. Select either arrow to move an
+item up or down. Consecutive CPU, GPU and memory readings share a row.
+Open Memory for swap. The network bars share a scale across both directions.
+Hover a history chart to see a sample and its age relative to the latest
+reading. The time axis uses the actual interval between received samples. Charts scale
+to recent activity. One sample is a point, not an extrapolated history.
+Use disabled to stop monitors by ID. Defaults are sys-core, gpu-local, codex-subscription, claude-subscription and antigravity-subscription.
+Installed official CLIs may contact their services using their existing login.
+See [subscription sources](docs/subscriptions.md). Pin Codex or Claude by subscription ID
+for 5h remaining or prefix it with `@week:` for 7d. Missing values stay unknown.
+For Antigravity, select a reported model group and window in Menu bar. AG-A and AG-B refer to separate agy profiles.
+In Settings use Menu bar for pins, Overview for visibility and order, and
+General to stop a monitor entirely.
+
+Add new-api, sub2api and one-api accounts in Settings → General → AI accounts. Save
+starts collection unless paused. Retry uses the existing refresh limits. Use
+Balance or Today to pin a reading. Q in the status item means raw quota.
+New credentials use opaque pb1- references bound to the exact service URL,
+provider and authentication header. Use Edit to rotate them. Changing a
+destination requires fresh credentials. Existing entries remain in the
+store after replacement or removal so shared references keep working.
+A concurrent change to the account blocks saving until you cancel and reopen.
+
+You may also add one [[sources]] table per account. Use unique names. Legacy
+unbound CLI secrets are ignored, including after restart. Re-enter a token or
+cookie in Edit or use secret set after declaring its reference in exactly one
+source and header. CLI records use the separate pulsebar.bound service and
+are bound to that source's provider, complete URL and header. Choose a fresh
+reference when changing destinations. Original keychain records remain intact.
+
+Each ordinary CLI reference must appear exactly once across the entire
+configuration, including paused accounts. Resolve duplicates by assigning
+separate references and entering each value again. Only generated pb1-
+references may be shared, and only with the same provider, exact URL,
+user ID and header type. An ambiguous declaration blocks affected monitors
+before any vault lookup. Other accounts continue independently.
+
+A missing binding can mean a missing entry or an old unbound entry. PulseBar
+does not probe the old service to distinguish these. Confirm the destination
+and re-enter the value. A locally verified binding does not guarantee that
+the remote provider will accept it.
+
+Check both fields in Edit. A verified entry can be kept by leaving it blank.
+Re-enter each missing or legacy value, confirm the destination for any
+mismatch, then Save. An incomplete migration stays in the editor without
+changing the config. Unlock the local store before retrying a storage error.
+
+Fresh configs omit empty sources. A legacy inline sources array is converted
+to table arrays on the next successful account edit. Before appending
+[[sources]] manually, remove an empty sources = [] or first edit an existing
+inline account in Settings. Never mix the two representations.
+
+Do not put credentials in URLs. PulseBar rejects embedded
+usernames, passwords, fragments and common credential query keys. Remote
+HTTP requires TLS. Plain HTTP is allowed for loopback development.
+Only configured proxy sources make proxy requests. Redirects are disabled.
+Use a service base URL without query parameters for providers that append
+API paths. Ollama forwards the same configured authentication to the
+listed model's unload endpoint on the same origin.
+
+### Store a secret
+
+From the extracted directory, choose a unique reference instead of
+`team-access`. This example uses macOS zsh with tracing disabled. Setting
+a reference replaces its previous bound value. Declare it in the config
+before setting it. Run check separately for each configured header.
+It verifies local availability and the exact provider, URL and header
+without a network request. It does not verify remote authentication.
+Success prints Credential available. Undeclared or ambiguous references,
+missing or legacy entries, invalid data, mismatches and local storage
+failures return exit 1 with an explanation on stderr. A credential failure
+during status also returns 1 while keeping snapshot output on stdout,
+including the original JSON array for status --json.
+
+```zsh
+set +x
+read -rs 'pbsecret?Provider token or Cookie header value: '
+print
+print -rn -- "$pbsecret" | ./pulsebar secret set team-access
+unset pbsecret
+./pulsebar secret check team-access
+```
+
+Use the same reference in key_ref or cookie_ref. The CLI reads one
+nonempty line from piped stdin, capped at 16 KiB. Do not put secrets in
+arguments. macOS uses Keychain, Windows uses Credential Manager, and Linux uses the kernel keyring. Linux entries are volatile
+and can expire on logout or reboot. PULSEBAR_HOME does not isolate the
+system keyring. Keep references unique across configuration directories.
+Refresh all respects a 30 s per-account minimum and server backoff.
+An early attempt shows the retry time in UTC.
+The hint clears at the account deadline, even while the dashboard is
+hidden. It does not count down or issue another request on expiry.
+A scheduled poll can still become due at the same instant. Disabling and
+re-enabling the same account and endpoint in this process preserves its
+cooldown. Separate CLI runs and restarted processes do not share timers.
+
+* ai-proxy/NAME polls every 60 seconds (seconds minimum 30, exponential
+  retry delay on HTTP 429, respecting longer numeric Retry-After values). new-api and one-api use /api/user/self with
+  account access token or cookie and display raw data.quota. user_id sets
+  New-Api-User. sub2api uses /api/v1/auth/me and data.balance.
+  openai, anthropic and custom take a full GET URL with gateway-specific
+  JSONPath strings balance, today and reset (Unix seconds). OpenAI uses
+  Bearer, Anthropic uses x-api-key. No universal billing endpoint is assumed.
+  Missing fields are unknown. Lifetime usage is never treated as daily cost.
+* ai-cli-usage/NAME reads a JSONL file or recursively scans an explicit
+  directory for .jsonl files every 10 seconds. Each file has an in-memory
+  cursor. Incomplete lines wait for a newline. Lines over 4 MiB are skipped.
+  Rollover preserves session totals until the monitor is stopped or restarted.
+  Codex cumulative totals use per-session deltas and reset detection,
+  falling back to the file path when session metadata is absent. Other
+  records use message ID, record ID or a complete record hash. The CLI
+  scans currently available files. A running monitor retains prior totals
+  after rotation until restarted. claude uses message.usage, codex uses
+  payload.info.last_token_usage. cursor accepts exported usage with prompt_tokens
+  and completion_tokens. opencode accepts exported tokens.input and tokens.output.
+  Prices are optional USD per million tokens. Estimates exclude cache pricing.
+* llm-local/NAME reads ollama /api/ps or vllm and mlx /v1/models every
+  10 seconds. VRAM appears only when the server supplies size_vram in bytes.
+  Unload model sends an explicit Ollama /api/generate request with keep_alive zero.
+
+## External programs
+
+Install a trusted executable like [clock](examples/clock) in the plugins
+subdirectory and set external = ["clock"] at the TOML root. Use clock.exe on
+Windows. Programs run with your permissions and no sandbox. They inherit only PATH,
+LANG, LC_ALL, TZ, temporary directory variables, Windows system paths and
+the effective PULSEBAR_HOME. Review executables before enabling them.
+Every 30 seconds PulseBar writes one JSON line to stdin
+`{"version":1,"method":"collect"}` and expects a JSON array of cards on stdout
+and exit code zero within three seconds. Limit 64 KiB. See Card in crates/core.
+External IDs are external/NAME.
+
+## Remote monitoring and preferences
+
+Use kind = "exporter" with an HTTPS URL for an NVIDIA DCGM Exporter
+Prometheus endpoint. remote-node/NAME polls every 15 seconds and reads
+GPU utilization, temperature and framebuffer used/free MiB by gpu label.
+For a local tunnel use a loopback URL. PulseBar does not manage SSH sessions.
+
+The Settings panel switches appearance, enables or disables monitors and
+toggles CPU, memory and dedicated VRAM alerts. Shared RAM is counted once as
+memory. The optional vram_alert percentage applies separately to each device.
+A per-source balance_alert is a low limit in raw quota for new-api and one-api
+or the provider's native units for sub2api. Missing data and cached refresh
+messages do not trigger alerts. A valid recovery rearms an alert. Use + or − to adjust an enabled threshold
+by one percentage point. Pin readings to the tray. Unpin all
+for icon-only mode. Set cpu_alert or memory_alert at the TOML
+root to a percentage between 0 and 100. The UI enables alerts at 90%.
+Changing an unrelated plugin preserves the other monitors’ log offsets,
+request deadlines and charts. Notifications trigger on entry into the high state.
+macOS Reduce Transparency overrides the visual preference.
+
+New API and One API request daily quota since UTC midnight from /api/log/self/stat.
+Sub2API reads today_actual_cost from /api/v1/usage/dashboard/stats using
+the server day. Configure today to override with a JSONPath on the
+primary response. Unavailable reset timestamps remain unknown.
+
+Protocol references used during development include the
+[New API log handler](https://github.com/QuantumNous/new-api/blob/main/controller/log.go),
+[quota model](https://github.com/QuantumNous/new-api/blob/main/model/log.go),
+[One API routes](https://github.com/songquanpeng/one-api/blob/main/router/api.go),
+[One API statistics](https://github.com/songquanpeng/one-api/blob/main/controller/log.go),
+[Sub2API authentication](https://github.com/Wei-Shaw/sub2api/blob/main/backend/internal/handler/auth_handler.go)
+and [usage routes](https://github.com/Wei-Shaw/sub2api/blob/main/backend/internal/server/routes/user.go).
+Check deployed versions before configuring credentials.
+
+The macOS workflow uses `scripts/package.py --target <Rust target> --output package`
+for a single architecture. It uploads that directory after verification and
+negative signature tests. Each job produces one ZIP with the app, CLI and
+examples plus a separate SHA256SUMS and trial notes. The legacy bundle.sh
+only assembles an unsigned development bundle.
+
+For a local trial, build both architectures first. On an Apple Silicon
+Mac with the Intel Rust target installed and Rosetta available, run:
+
+```sh
+cargo build --release --locked --workspace
+cargo build --release --locked --workspace --target x86_64-apple-darwin
+python3 scripts/package.py
+python3 scripts/package_regression.py dist/local-trial/0.2.16/*.zip
+(cd dist/local-trial/0.2.16 && shasum -a 256 -c SHA256SUMS)
+```
+
+The Python 3.11+ script uses temporary staging directories, signs the
+staged CLI and app ad hoc and verifies both after extraction. The panel
+checks run locally with isolated configuration. See [trial instructions](TRY.md).
+
+See [acceptance notes](ACCEPTANCE.md) for validation steps.
+
+
+## Appearance and terminal output
+
+Select System, Light or Dark in Settings. New configurations follow System.
+Existing appearance.light values remain explicit (true for Light, false for
+Dark). Choosing System removes this key and leaves reduce_transparency
+unchanged. PulseBar observes AppKit effective appearance, Windows app theme
+registry changes, or GNOME and GTK theme signals. A Linux desktop without a
+matching signal may require manual selection. Menu bar colors belong to the OS.
+
+Run `pulsebar status` for grouped readings. Narrow terminals use wrapped
+rows or stacked fields. Pipes default to 96 columns and respect COLUMNS.
+Use `pulsebar status --json` for machine-readable snapshots and inspect
+the exit code for configuration and credential errors.
+
+An active threshold remains latched while the same monitor is paused or
+its limit changes without a recovery. A normal reading rearms the alert.
+Removing the alert or changing accounts clears its state.
+
+### Display and indicator behavior
+
+- On macOS the panel uses the status item and the screen's visible frame in
+  points. In mirrored menu bars, a pointer on another menu bar selects that
+  screen. The button inherits system tint independently of the panel theme.
+- Windows uses the notification icon rectangle when available and the cursor
+  otherwise. Placement uses the nearest monitor's work area and DPI. Acrylic
+  failure and Reduce transparency select an opaque panel.
+- Linux needs GTK 3 and a display. For the tray use an AppIndicator host plus
+  libayatana-appindicator3.so.1 or libappindicator3.so.1. Select **Show PulseBar**
+  or **Settings** in its menu. The host owns button mappings. X11 uses the
+  pointer at menu activation and the monitor work area because AppIndicator
+  does not expose the icon rectangle. Wayland places the window itself.
+  No compositor or RGBA visual means an opaque background. Without a tray
+  host, bind `pulsebar-desktop --panel` to a launcher. This Linux-only
+  command skips indicator creation and exits on blur. It is a separate
+  single-use session. Use it instead of starting a background instance.
+
+Packaging collects the target's normal Rust dependencies from the locked
+Cargo tree offline after the build. Keep LICENSE and ThirdPartyNotices
+alongside the binaries. The macOS bundle includes its own copy in Resources
+before signing. See third-party/README.md for supplemental sources and scope.
+For other targets run `python scripts/notices.py stage package TARGET` and
+`python scripts/notices.py verify package TARGET` from the repository root,
+replacing TARGET with the Rust target triple used to build the binaries.
