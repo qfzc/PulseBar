@@ -119,6 +119,9 @@ fn failure(raw: &[u8]) -> &'static str {
         "401",
         "logged out",
         "not logged",
+        "credentials expired",
+        "token expired",
+        "invalid_grant",
     ]) {
         "login_required"
     } else if has(&["unsupported", "unknown command", "not defined"]) {
@@ -168,8 +171,30 @@ fn command(cwd: &std::path::Path, id: &str) -> Result<Command> {
     }
     Ok(cmd)
 }
-pub(super) async fn query(cwd: &std::path::Path, id: &str) -> Result<Reading> {
-    let mut cmd = command(cwd, id)?;
+#[derive(PartialEq)]
+struct Binary {
+    path: std::path::PathBuf,
+    length: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+fn binary(cmd: &Command) -> Result<Binary> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let path = std::path::Path::new(cmd.as_std().get_program());
+    let meta = path.metadata().map_err(|_| "cli_missing")?;
+    Ok(Binary {
+        path: path.to_owned(),
+        length: meta.len(),
+        modified: meta.modified().map_err(|_| "cli_failed")?,
+        #[cfg(unix)]
+        identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+async fn probe(mut cmd: Command, mut help: Command) -> Result<()> {
     // Never pass an unknown subcommand as a positional prompt on an older CLI.
     let (ok, out, err) = run(cmd.arg("--help")).await?;
     if !ok
@@ -181,16 +206,56 @@ pub(super) async fn query(cwd: &std::path::Path, id: &str) -> Result<Reading> {
     {
         return Err("unsupported_version");
     }
-    let mut help = command(cwd, id)?;
     let (ok, out, err) = run(help.args(["usage", "--help"])).await?;
     if !ok
-        || ![out, err]
-            .iter()
-            .any(|v| String::from_utf8_lossy(v).contains("--json"))
+        || ![out, err].iter().any(|v| {
+            String::from_utf8_lossy(v)
+                .split_whitespace()
+                .any(|arg| arg == "--json")
+        })
     {
         return Err("unsupported_version");
     }
-    let (ok, mut out, err) = run(command(cwd, id)?.args(["usage", "--json"])).await?;
+    Ok(())
+}
+
+pub(super) async fn query(cwd: &std::path::Path, id: &str) -> Result<Reading> {
+    // Only cache the capability check, never a login or quota. Keep A and B independent.
+    static VERIFIED: [Mutex<Option<Binary>>; 2] = [const { Mutex::const_new(None) }; 2];
+    let mut verified = VERIFIED[usize::from(id == AGY_B)].lock().await;
+    checked_query(&mut verified, || command(cwd, id)).await
+}
+
+async fn checked_query(
+    verified: &mut Option<Binary>,
+    make: impl Fn() -> Result<Command>,
+) -> Result<Reading> {
+    let mut usage = make()?;
+    let current = binary(&usage)?;
+    if verified.as_ref() != Some(&current) {
+        *verified = None;
+        let root = make()?;
+        let help = make()?;
+        if binary(&root)? != current || binary(&help)? != current {
+            return Err("cli_failed");
+        }
+        probe(root, help).await?;
+        if binary(&usage)? != current {
+            return Err("cli_failed");
+        }
+        // A script can forward to a different CLI without changing its own metadata.
+        use std::io::Read;
+        let mut magic = [0; 2];
+        if std::fs::File::open(&current.path)
+            .and_then(|mut f| f.read_exact(&mut magic))
+            .is_ok()
+            && &magic != b"#!"
+        {
+            *verified = Some(current);
+        }
+    }
+    let (ok, mut out, err) = run(usage.args(["usage", "--json"])).await?;
+    let mut fallback = "cli_failed";
     if ok
         && let Ok(v) = serde_json::from_slice::<Value>(&out)
         && v["status"] == "SUCCESS"
@@ -200,13 +265,18 @@ pub(super) async fn query(cwd: &std::path::Path, id: &str) -> Result<Reading> {
         if v["command"]["data"]["groups"].is_array() {
             return parse(&v, now());
         }
-        return match failure(&out) {
-            "cli_failed" => Err(EMPTY),
-            code => Err(code),
-        };
+        fallback = EMPTY;
     }
     out.extend(err);
-    Err(failure(&out))
+    let error = failure(&out);
+    if error == "unsupported_version" {
+        *verified = None;
+    }
+    Err(if error == "cli_failed" {
+        fallback
+    } else {
+        error
+    })
 }
 
 #[test]
@@ -226,4 +296,61 @@ fn independent_windows_without_inferred_balances() {
         (Some(60), Some(180), 0.)
     );
     assert_eq!(parse(&json!({}), 2), Err(EMPTY));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn probes_once_until_binary_changes() {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let exe = tmp.path().join("agy");
+    let calls = tmp.path().join("calls");
+    symlink("/bin/sh", &exe).unwrap();
+    let exe = &exe;
+    let tmp = &tmp;
+    let make = |error: &'static str| {
+        move || {
+            let mut cmd = Command::new(exe);
+            cmd.current_dir(tmp.path())
+                .stdout(Stdio::piped())
+                .process_group(0)
+                .env("ERROR", error)
+                .args([
+                    "-c",
+                    r#"
+echo "$*" >> calls
+case "$*" in
+  --help) echo 'usage  Show quota' ;;
+  'usage --help') echo --json ;;
+  'usage --json') echo "$ERROR" >&2; exit 1 ;;
+esac"#,
+                    "agy",
+                ]);
+            Ok(cmd)
+        }
+    };
+    let mut verified = None;
+    assert_eq!(
+        checked_query(&mut verified, make("token expired")).await,
+        Err("login_required")
+    );
+    assert_eq!(
+        checked_query(&mut verified, make("429")).await,
+        Err("rate_limited")
+    );
+    assert_eq!(
+        fs::read_to_string(&calls).unwrap(),
+        "--help\nusage --help\nusage --json\nusage --json\n"
+    );
+    fs::remove_file(exe).unwrap();
+    fs::write(exe, "#!/bin/sh\necho login\n").unwrap();
+    fs::set_permissions(exe, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        checked_query(&mut verified, make("")).await,
+        Err("unsupported_version")
+    );
+    assert!(verified.is_none());
 }

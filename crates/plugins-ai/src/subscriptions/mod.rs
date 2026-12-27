@@ -1,5 +1,7 @@
 //! Account quotas only. No conversation history, credential files or cost estimates.
 mod agy;
+mod smart;
+pub use smart::agy_sleep;
 mod cli;
 pub const AGY: &str = "antigravity-subscription";
 pub const AGY_B: &str = "antigravity-subscription-b";
@@ -57,6 +59,8 @@ pub struct Reading {
     // Optional provider identity, scoped to the process and never serialized.
     #[serde(skip)]
     principal: Option<u64>,
+    #[serde(skip)]
+    smart_cache: bool,
     pub source: String,
     pub sampled_at: i64,
     pub available: bool,
@@ -76,6 +80,9 @@ fn tag(s: &str) -> Option<String> {
     .then(|| s.into())
 }
 impl Reading {
+    pub fn display_lifetime(&self) -> i64 {
+        if self.smart_cache { smart::IDLE } else { 300 }
+    }
     fn at(source: &str, sampled_at: i64) -> Self {
         Self {
             source: source.into(),
@@ -142,6 +149,7 @@ pub fn reading(s: &Snapshot) -> Option<Reading> {
             } => match label.as_str() {
                 "Plan" => r.plan = Some(value.clone()),
                 "Source" => r.source = value.clone(),
+                "Smart cache" => r.smart_cache = true,
                 "Sampled" => r.sampled_at = value.parse().ok()?,
                 "Availability" => r.error = Some(value.clone()),
                 key if unit == "min" => {
@@ -272,6 +280,8 @@ impl Providers {
                     cache: cache.clone(),
                     delay: Duration::ZERO,
                     expiry: None,
+                    trigger: Default::default(),
+                    queried: false,
                 }) as Plugin
             })
             .collect()
@@ -280,6 +290,8 @@ impl Providers {
 struct Subscription {
     id: &'static str,
     cache: Arc<Mutex<Cache>>,
+    trigger: smart::Trigger,
+    queried: bool,
     delay: Duration,
     expiry: Option<(std::time::Instant, Vec<Card>)>,
 }
@@ -300,7 +312,17 @@ impl MonitorPlugin for Subscription {
         }
     }
     fn interval(&self) -> Duration {
-        Duration::from_secs(300)
+        Duration::from_secs(if is_agy(self.id) {
+            smart::IDLE as u64
+        } else {
+            300
+        })
+    }
+    fn suspension(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+        is_agy(self.id).then(|| smart::SLEEP.subscribe())
+    }
+    fn covers_pending_actions(&self) -> bool {
+        self.queried
     }
     fn delay(&self) -> Duration {
         self.delay
@@ -332,6 +354,14 @@ impl MonitorPlugin for Subscription {
         }
     }
     async fn on_action(&mut self, action: &str) {
+        if is_agy(self.id) {
+            self.trigger = match action {
+                "" => smart::Trigger::Manual(Instant::now()),
+                "panel" => smart::Trigger::Panel,
+                _ => smart::Trigger::Timer,
+            };
+            return;
+        }
         if !action.is_empty() {
             return;
         }
@@ -347,6 +377,9 @@ impl MonitorPlugin for Subscription {
         }
     }
     async fn collect(&mut self) -> Vec<Card> {
+        let smart = is_agy(self.id);
+        let trigger = std::mem::take(&mut self.trigger);
+        self.queried = false;
         let mut state = self.cache.lock().await;
         let binding = profile::binding(self.id).await;
         if binding.as_ref().ok() != Some(&state.binding) {
@@ -356,11 +389,22 @@ impl MonitorPlugin for Subscription {
             };
         }
         if state.last.as_ref().is_none_or(|(deadline, r)| {
+            if smart {
+                let completed = state.refresh_after.unwrap_or(*deadline);
+                return if r.available {
+                    smart::delay(self.id, r, trigger, completed).is_zero()
+                } else {
+                    *deadline <= Instant::now()
+                        || (r.error.as_deref() != Some("rate_limited")
+                            && matches!(trigger, smart::Trigger::Manual(t) if t >= completed))
+                };
+            }
             *deadline <= Instant::now()
                 || (r.available && !(0..300).contains(&(now() - r.sampled_at)))
                 || r.windows()
                     .any(|(_, w)| w.resets_at.is_some_and(|t| t <= now()))
         }) {
+            self.queried = smart;
             let result = tokio::time::timeout(
                 Duration::from_secs(if is_agy(self.id) {
                     25
@@ -379,13 +423,22 @@ impl MonitorPlugin for Subscription {
             )
             .await
             .unwrap_or(Err("timeout"));
+            let result = result.and_then(|mut r| {
+                if smart {
+                    let clock = now();
+                    r.additional
+                        .retain(|_, w| w.resets_at.is_none_or(|t| t > clock));
+                    if r.additional.is_empty() {
+                        return Err(EMPTY);
+                    }
+                }
+                Ok(r)
+            });
             let (r, ttl) = match result {
                 Ok(r) => {
                     state.failures = 0;
-                    let mut ttl = self
-                        .interval()
-                        .as_secs()
-                        .min((r.sampled_at + 300 - now()).max(1) as u64);
+                    let period = self.interval().as_secs();
+                    let mut ttl = period.min((r.sampled_at + period as i64 - now()).max(1) as u64);
                     for (_, w) in r.windows() {
                         if let Some(t) = w.resets_at {
                             ttl = ttl.min((t - now()).max(1) as u64)
@@ -420,11 +473,17 @@ impl MonitorPlugin for Subscription {
                     )
                 }
             };
-            state.refresh_after = Some(Instant::now() + Duration::from_secs(30));
+            state.refresh_after =
+                Some(Instant::now() + Duration::from_secs(if smart { 0 } else { 30 }));
             state.last = Some((Instant::now() + Duration::from_secs(ttl), r));
         }
         let (deadline, r) = state.last.as_ref().unwrap();
         self.delay = deadline.saturating_duration_since(Instant::now());
+        if smart && r.available {
+            // Recheck activity at most a minute apart without expiring the displayed reading.
+            self.delay = smart::delay(self.id, r, smart::Trigger::Timer, Instant::now())
+                .min(Duration::from_secs(60));
+        }
         self.expiry = r.available.then(|| {
             (
                 deadline.into_std(),
@@ -436,6 +495,9 @@ impl MonitorPlugin for Subscription {
             )
         });
         let mut cards = r.cards();
+        if smart {
+            cards.push(metric("Smart cache", 1, ""));
+        }
         let next = if r.error.as_deref() == Some("rate_limited") {
             *deadline
         } else {

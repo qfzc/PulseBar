@@ -17,6 +17,14 @@ mod mac {
         #[thread_kind=MainThreadOnly]
         pub struct Observer;
         impl Observer {
+            #[unsafe(method(willSleep:))]
+            fn will_sleep(&self,_note:&AnyObject){
+                pulsebar_plugins_ai::subscriptions::agy_sleep(true);
+            }
+            #[unsafe(method(didWake:))]
+            fn did_wake(&self,_note:&AnyObject){
+                pulsebar_plugins_ai::subscriptions::agy_sleep(false);
+            }
             #[unsafe(method(screensChanged:))]
             fn screens_changed(&self,_note:&AnyObject){
                 crate::position::changed();
@@ -41,6 +49,12 @@ mod mac {
     fn app() -> *mut AnyObject {
         unsafe { msg_send![class!(NSApplication), sharedApplication] }
     }
+    unsafe fn workspace_center() -> *mut AnyObject {
+        unsafe {
+            let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            msg_send![ws, notificationCenter]
+        }
+    }
     pub fn watch() -> Retained<Observer> {
         let mtm = MainThreadMarker::new().expect("AppKit main thread");
         unsafe {
@@ -48,6 +62,9 @@ mod mac {
             let _: () = msg_send![app(),addObserver:&*observer,forKeyPath:ns_string!("effectiveAppearance"),options:4usize,context:std::ptr::null_mut::<c_void>()];
             let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![center,addObserver:&*observer,selector:objc2::sel!(screensChanged:),name:ns_string!("NSApplicationDidChangeScreenParametersNotification"),object:std::ptr::null::<AnyObject>()];
+            let ws = workspace_center();
+            let _: () = msg_send![ws,addObserver:&*observer,selector:objc2::sel!(willSleep:),name:ns_string!("NSWorkspaceWillSleepNotification"),object:std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![ws,addObserver:&*observer,selector:objc2::sel!(didWake:),name:ns_string!("NSWorkspaceDidWakeNotification"),object:std::ptr::null::<AnyObject>()];
             observer
         }
     }
@@ -56,6 +73,7 @@ mod mac {
             unsafe {
                 let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
                 let _: () = msg_send![center,removeObserver:&*self];
+                let _: () = msg_send![workspace_center(),removeObserver:&*self];
                 let _: () = msg_send![app(),removeObserver:&*self,forKeyPath:ns_string!("effectiveAppearance")];
             }
         }

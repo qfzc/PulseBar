@@ -69,7 +69,7 @@ pub(super) fn pct(v: f64) -> String {
 }
 fn current(r: &Reading, w: &Window, clock: i64) -> bool {
     r.error.is_none()
-        && (0..300).contains(&clock.saturating_sub(r.sampled_at))
+        && (0..r.display_lifetime()).contains(&clock.saturating_sub(r.sampled_at))
         && w.resets_at.is_none_or(|t| t > clock)
 }
 fn compact(key: &str) -> String {

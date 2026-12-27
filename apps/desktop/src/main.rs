@@ -855,6 +855,13 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             return handle(a, Msg::Present);
         }
         Msg::Present => {
+            if !a.settings {
+                for (id, sender) in &a.senders {
+                    if pulsebar_plugins_ai::subscriptions::is_agy(id) {
+                        let _ = sender.try_send("panel".into());
+                    }
+                }
+            }
             if let Some(id) = a.id {
                 a.focus_epoch = a.focus_epoch.wrapping_add(1);
                 return Task::batch([handle(a, Msg::Scroll(0.)), window::gain_focus(id)]);
@@ -1492,6 +1499,29 @@ fn quota_hover_crossing_and_navigation() {
     let _ = handle(&mut app, Msg::QuotaHover(left, true));
     let _ = handle(&mut app, Msg::Detail(Some(right.0)));
     assert_eq!(app.quota_hover, None);
+}
+
+#[test]
+fn opening_the_overview_only_signals_cli_antigravity() {
+    use pulsebar_plugins_ai::subscriptions::{AGY, AGY_B, CODEX, is_agy};
+    let (mut a, _) = boot(std::time::Instant::now());
+    let (tx, mut agy) = mpsc::channel(4);
+    let (other, mut codex) = mpsc::channel(4);
+    a.senders.insert(AGY.into(), tx.clone());
+    a.senders.insert(AGY_B.into(), tx);
+    a.senders.insert(CODEX.into(), other);
+    a.id = Some(window::Id::unique());
+    let _ = handle(&mut a, Msg::Menu("settings".into()));
+    assert!(agy.try_recv().is_err());
+    let _ = handle(&mut a, Msg::Open);
+    for id in [AGY, AGY_B] {
+        if is_agy(id) {
+            assert_eq!(agy.try_recv().unwrap(), "panel");
+        }
+    }
+    let _ = handle(&mut a, Msg::Open);
+    assert!(agy.try_recv().is_err());
+    assert!(codex.try_recv().is_err());
 }
 
 #[test]

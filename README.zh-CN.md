@@ -1,17 +1,17 @@
 # PulseBar
 
-[English](README.md) · 简体中文　|　**下载** [v0.2.17](https://github.com/qfzc/PulseBar/releases/tag/v0.2.17) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/SHA256SUMS)
+[English](README.md) · 简体中文　|　**下载** [v0.2.18](https://github.com/qfzc/PulseBar/releases/tag/v0.2.18) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/SHA256SUMS)
 
-**0.2.17** · [简体中文和英文](#界面语言) · 设置 → 通用 → 语言
+**0.2.18** · Antigravity 按需刷新 · 空闲 60 分钟，活跃 10 分钟
 
 **一个面板，同时看硬件负载和 AI 订阅额度。** PulseBar 用 Rust 编写，常驻 macOS 菜单栏或 Windows、Linux 系统托盘。你可以在查看 CPU、GPU、内存、磁盘和网络状态的同时，了解 Codex、Claude Code 和 Antigravity 还剩多少额度。五小时、每周额度和重置时间以服务商实际返回的数据为准。
 
 | 平台 | 桌面程序和命令行工具 |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.17/PulseBar-0.2.17-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-Linux-x64.tar.gz) |
 
 <p><img src="docs/images/overview-light.png" alt="浅色概览，展示硬件负载、实时网络速率与订阅剩余额度" width="46%"> <img src="docs/images/overview-dark.png" alt="深色概览，按来源和模型组展示五小时及每周额度" width="46%"></p>
 

@@ -97,6 +97,14 @@ pub trait MonitorPlugin: Send {
             _ => self.name().into(),
         }
     }
+    /// Opt in only for collectors whose in-flight work can be cancelled on sleep.
+    fn suspension(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+        None
+    }
+    /// True if this query also satisfied refresh requests queued during it.
+    fn covers_pending_actions(&self) -> bool {
+        false
+    }
     async fn on_action(&mut self, _: &str) {}
     async fn snapshot(&mut self) -> Snapshot {
         let cards = self.collect().await;
@@ -131,8 +139,29 @@ pub fn start_observed(
 ) -> Job {
     let (tx, mut rx) = mpsc::channel::<String>(4);
     let handle = tokio::spawn(async move {
+        let mut power = p.suspension();
+        async fn changed(power: &mut Option<tokio::sync::watch::Receiver<bool>>) {
+            if let Some(rx) = power {
+                if rx.changed().await.is_ok() {
+                    return;
+                }
+                *power = None;
+            }
+            std::future::pending::<()>().await
+        }
         loop {
-            let snapshot = p.snapshot().await;
+            if power.as_mut().is_some_and(|rx| *rx.borrow_and_update()) {
+                changed(&mut power).await;
+                continue;
+            }
+            let snapshot = tokio::select! {
+                biased;
+                _ = changed(&mut power), if power.is_some() => continue,
+                s = p.snapshot() => s,
+            };
+            if p.covers_pending_actions() {
+                while rx.try_recv().is_ok() {}
+            }
             let delay = p.delay();
             let poll = tokio::time::Instant::now() + delay;
             let mut expiry = p.take_expiry().map(|(at, cards)| {
@@ -154,6 +183,7 @@ pub fn start_observed(
             loop {
                 tokio::select! {
                     biased;
+                    _ = changed(&mut power), if power.is_some() => break,
                     _ = tokio::time::sleep_until(expiry.as_ref().map_or(poll,|pair|pair.0)), if expiry.is_some()=>{
                         if let Some((_,clean))=expiry.take() && !emit(clean,false){return}
                     },
