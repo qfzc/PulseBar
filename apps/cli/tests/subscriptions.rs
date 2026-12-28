@@ -483,3 +483,32 @@ fn core_titles_are_localized_only_in_the_human_table() {
     let json = status(&["--json"]);
     assert!(json.contains("Core 1") && !json.contains("核心"));
 }
+#[test]
+fn codex_week_only_primary_has_no_placeholder() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path();
+    stub(
+        dir,
+        "codex",
+        r#"
+read -r line
+echo '{"id":1,"result":{}}'
+read -r line
+read -r line
+echo '{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"planType":"pro","primary":{"windowDurationMins":10080,"usedPercent":100,"resetsAt":2100000000}}}}}'"#,
+    );
+    let off = r#""claude-subscription""#;
+    let rows: Value = serde_json::from_str(&run(dir, off, true)).unwrap();
+    assert_eq!(rows[0]["subscription"]["five_hour"], Value::Null);
+    assert_eq!(
+        rows[0]["subscription"]["seven_day"]["remaining_percent"],
+        0.
+    );
+    for lang in ["zh-CN", "en"] {
+        let text = localized(dir, off, false, lang);
+        assert!(
+            text.contains("2100000000") && !text.contains("5h") && !text.contains("5 小时"),
+            "{text}"
+        );
+    }
+}

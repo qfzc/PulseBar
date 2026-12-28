@@ -9,7 +9,10 @@ impl Alerts {
             let Some(v) = limit(c, id, label) else {
                 return false;
             };
-            if let Some(name) = id.strip_prefix("ai-proxy/") {
+            if let Some(name) = id
+                .strip_prefix("ai-proxy/")
+                .or_else(|| id.strip_prefix("plan/"))
+            {
                 let identity = |cfg: &Config| {
                     cfg.sources
                         .iter()
@@ -31,6 +34,34 @@ impl Alerts {
         let mut notices = vec![];
         for card in &s.cards {
             let (label, value, low) = match card {
+                Card::ProgressBar {
+                    label,
+                    used,
+                    total,
+                    reset_hint,
+                    unit,
+                } if s.id.starts_with("plan/")
+                    && *total > 0.
+                    && (0.0..=*total).contains(used)
+                    && reset_hint.as_ref().is_none_or(|t| {
+                        t.parse::<u64>().is_ok_and(|n| {
+                            n > std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs()
+                        })
+                    }) =>
+                {
+                    (
+                        label,
+                        if unit == "remaining_count" {
+                            100. * used / total
+                        } else {
+                            100. - used
+                        },
+                        true,
+                    )
+                }
                 Card::ProgressBar {
                     label, used, total, ..
                 } if *total > 0.
@@ -73,7 +104,12 @@ impl Alerts {
             let k = (s.id.clone(), label.clone());
             if if low { value <= v } else { value >= v } {
                 if self.0.insert(k, value).is_none() {
-                    notices.push(if low {
+                    notices.push(if s.id.starts_with("plan/") {
+                        msg(
+                            "{} · {} · {}% left",
+                            &[&s.name, tr(label), &format!("{value:.1}")],
+                        )
+                    } else if low {
                         pulsebar_core::i18n::msg("{} · Low balance", &[&s.name])
                     } else {
                         pulsebar_core::i18n::msg(
@@ -97,7 +133,7 @@ fn limit(c: &Config, id: &str, label: &str) -> Option<f64> {
         _ => {
             c.sources
                 .iter()
-                .find(|s| Some(s.name.as_str()) == id.strip_prefix("ai-proxy/"))?
+                .find(|s| s.account_id() == id)?
                 .balance_alert
         }
     }
@@ -226,4 +262,37 @@ fn low_balance_across_reload_and_pause() {
     c.sources[0].url = "https://example.org".into();
     alerts.retain(&old, &c);
     assert_eq!(alerts.observe(&c, &sample(42.)).len(), 1);
+}
+#[test]
+fn plan_episodes_are_per_window_and_rearm_only_on_recovery() {
+    let mut alerts = Alerts::default();
+    let cfg = Config {
+        sources: vec![Source {
+            name: "demo".into(),
+            kind: "glm-cn".into(),
+            balance_alert: Some(10.),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let sample = |p| Snapshot {
+        id: "plan/demo".into(),
+        name: "demo".into(),
+        summary: String::new(),
+        cards: ["5h", "7d"]
+            .iter()
+            .map(|s| Card::ProgressBar {
+                label: s.to_string(),
+                used: p,
+                total: 100.,
+                unit: "%".into(),
+                reset_hint: None,
+            })
+            .collect(),
+    };
+    assert_eq!(alerts.observe(&cfg, &sample(90.)).len(), 2);
+    alerts.retain(&cfg, &cfg);
+    assert!(alerts.observe(&cfg, &sample(100.)).is_empty());
+    assert!(alerts.observe(&cfg, &sample(89.)).is_empty());
+    assert_eq!(alerts.observe(&cfg, &sample(100.)).len(), 2);
 }

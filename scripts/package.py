@@ -41,7 +41,7 @@ def package(root, arch, binaries, out, probe=None):
     for name in ("config.toml", "clock"):
         shutil.copy2(Path("examples") / name, stage / "examples" / name)
     (stage/"docs/images").mkdir(parents=True)
-    for doc in ("subscriptions.md", "images/overview-dark.png", "images/overview-light.png"):
+    for doc in ("subscriptions.md", "coding-plans.md", "images/overview-dark.png", "images/overview-light.png"):
         shutil.copyfile(Path("docs") / doc, stage / "docs" / doc)
     notices.stage(stage, TRIPLES[arch])
     run("codesign", "--force", "--sign", "-", "--timestamp=none", app)

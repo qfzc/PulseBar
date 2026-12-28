@@ -49,7 +49,15 @@ pub fn status_event(tray: &tray_icon::TrayIcon, right: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn pointer(handle: raw_window_handle::WindowHandle<'_>, x: f64, y: f64, click: bool) {
+#[derive(Debug, Clone, Copy)]
+pub enum Pointer {
+    Hover,
+    Press,
+    Click,
+}
+
+#[cfg(target_os = "macos")]
+pub fn pointer(handle: raw_window_handle::WindowHandle<'_>, x: f64, y: f64, action: Pointer) {
     use objc2::{class, msg_send, runtime::AnyObject};
     use objc2_foundation::{NSPoint, NSRect};
     let raw_window_handle::RawWindowHandle::AppKit(v) = handle.as_raw() else {
@@ -88,7 +96,7 @@ pub fn pointer(handle: raw_window_handle::WindowHandle<'_>, x: f64, y: f64, clic
                     let _: () = msg_send![view,mouseUp:event];
                 }
             }
-            if !click {
+            if matches!(action, Pointer::Hover) || (kind == 1 && matches!(action, Pointer::Press)) {
                 break;
             }
         }

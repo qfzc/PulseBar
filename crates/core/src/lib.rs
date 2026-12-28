@@ -212,6 +212,8 @@ pub struct Source {
     pub kind: String,
     pub url: String,
     pub rate_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_profile: Option<String>,
     pub balance_alert: Option<f64>,
     pub key_ref: Option<String>,
     pub cookie_ref: Option<String>,
@@ -331,8 +333,16 @@ fn patch_account(
     }) {
         return Err(ErrorKind::AlreadyExists.into());
     }
+    if let Some(next) = after
+        && c.sources
+            .iter()
+            .enumerate()
+            .any(|(j, s)| j != i && next.same_cli(s))
+    {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
     if let Some(old) = before {
-        let id = format!("ai-proxy/{}", old.name);
+        let id = old.account_id();
         for ids in [
             &mut c.tray,
             &mut c.disabled,
@@ -340,12 +350,22 @@ fn patch_account(
             &mut c.panel_hidden,
         ] {
             ids.retain_mut(|entry| {
-                let prefix = entry.strip_prefix("@today:").map_or("", |_| "@today:");
-                if entry.trim_start_matches("@today:") != id {
+                let prefix = if let Some(rest) = entry.strip_prefix("@quota:") {
+                    rest.split_once(':')
+                        .map_or("", |(k, _)| &entry[..8 + k.len()])
+                } else if entry.starts_with("@today:") {
+                    "@today:"
+                } else {
+                    ""
+                };
+                if entry[prefix.len()..] != id {
                     return true;
                 }
                 if let Some(new) = after {
-                    *entry = format!("{prefix}ai-proxy/{}", new.name);
+                    if !prefix.is_empty() && old.kind != new.kind {
+                        return false;
+                    }
+                    *entry = format!("{prefix}{}", new.account_id());
                     true
                 } else {
                     false
@@ -420,6 +440,11 @@ fn patch_account(
         ("name", Some(&old.name), Some(&next.name)),
         ("kind", Some(&old.kind), Some(&next.kind)),
         ("url", Some(&old.url), Some(&next.url)),
+        (
+            "plan_profile",
+            old.plan_profile.as_ref(),
+            next.plan_profile.as_ref(),
+        ),
         ("rate_id", old.rate_id.as_ref(), next.rate_id.as_ref()),
         ("key_ref", old.key_ref.as_ref(), next.key_ref.as_ref()),
         (
@@ -492,6 +517,7 @@ impl Config {
                     && names.insert(&s.name)
                     && s.balance_alert.is_none_or(|v| v.is_finite() && v >= 0.)
                     && match s.kind.as_str() {
+                        k if plan_url(k).is_some() => s.valid_plan(),
                         "claude" | "codex" | "cursor" | "opencode" => {
                             s.path.as_deref().is_some_and(|p| !p.is_empty())
                         }
@@ -859,3 +885,5 @@ fn tray_order_has_no_count_limit() {
 }
 
 pub mod i18n;
+mod plans;
+pub use plans::*;

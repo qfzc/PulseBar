@@ -1,4 +1,4 @@
-# PulseBar 0.2.18 for macOS · installation and verification
+# PulseBar 0.3.0 for macOS · installation and verification
 
 Choose arm64 for Apple Silicon or x86_64 for Intel. Both the app and CLI
 have local ad hoc signatures. There is no Developer ID signature or Apple
@@ -31,11 +31,11 @@ thresholds or change appearance. Hardware metrics may be unavailable.
 Double-clicking PulseBar.app in Finder normally uses the default
 ~/.config/pulsebar directory. It may activate previously configured
 providers or external programs. Use the Terminal instructions for an isolated
-trial. No installation or account is required. See README.md for details.
+run. No installation or account is required. See README.md for details.
 
 ## Local subscription limits
 
-5 hours and Weekly show remaining capacity. A missing window means the CLI
+The overview shows reported windows only for Codex. A weekly-only response uses the weekly column and any existing default Codex pin. See [coding plan setup](docs/coding-plans.md) for optional providers. A missing window means the CLI
 did not supply it. It is never inferred from usage logs or proxy balances.
 Hover a quota cell to see usage and local reset time in the footer. Only the earliest known
 future reset is highlighted on the overview. Click the provider for
@@ -53,7 +53,7 @@ Open Settings → General → AI accounts → + Add. Select new-api, sub2api or 
 Give the account a unique name and an HTTPS base URL. Enter the provider's
 numeric user ID if needed, then its access token or Cookie header value.
 The system credential store is shared even when PULSEBAR_HOME is isolated.
-For a trial without a real account, leave these fields empty and use only
+To check the interface without a real account, leave these fields empty and use only
 a loopback fixture you control. Save starts collection immediately.
 
 Choose Balance or Today below the account to pin it. Two pins are allowed.

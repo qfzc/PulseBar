@@ -60,7 +60,12 @@ impl Session {
                     Box::new(usage::Usage::new(s)) as Plugin
                 }
                 _ => {
+                    let duplicate = cfg.duplicate_plan(&s);
                     let mut p = Http::new(s);
+                    if duplicate {
+                        p.blocked = Some("Plan and CLI profile already added.");
+                        return Box::new(p) as Plugin;
+                    }
                     // Do not register ambiguous references as session destinations.
                     if let Err(reason) = accounts::validate(cfg, &p.s) {
                         p.blocked = Some(reason);
@@ -85,7 +90,11 @@ impl Session {
                         .gates
                         .entry((
                             p.s.rate_id.clone().unwrap_or_else(|| p.id.clone()),
-                            p.s.url.trim_end_matches('/').to_owned(),
+                            format!(
+                                "{}#{}",
+                                p.s.url.trim_end_matches('/'),
+                                p.s.plan_profile.as_deref().unwrap_or_default()
+                            ),
                         ))
                         .or_default()
                         .clone();
@@ -110,6 +119,7 @@ fn amount(x: &Value) -> Option<String> {
     })
 }
 struct Http {
+    preview_key: Option<String>,
     s: Source,
     id: String,
     client: std::sync::OnceLock<Result<Client, &'static str>>,
@@ -127,11 +137,13 @@ struct Http {
 impl Http {
     fn new(s: Source) -> Self {
         Self {
+            preview_key: None,
             id: format!(
                 "{}/{}",
                 match s.kind.as_str() {
                     "ollama" | "vllm" | "mlx" => "llm-local",
                     "exporter" => "remote-node",
+                    k if plan_url(k).is_some() => "plan",
                     _ => "ai-proxy",
                 },
                 s.name
@@ -166,7 +178,14 @@ impl Http {
         match self.s.kind.as_str() {
             "ollama" | "vllm" | "mlx" => 10,
             "exporter" => 15,
-            _ => self.s.seconds.unwrap_or(60).clamp(30, 86400),
+            _ => self.s.seconds.unwrap_or(60).clamp(
+                30,
+                if self.id.starts_with("plan/") {
+                    240
+                } else {
+                    86400
+                },
+            ),
         }
     }
     fn authorized(
@@ -196,7 +215,11 @@ impl Http {
             return Err("Invalid service base URL");
         }
         let mut r = self.client()?.request(method, url);
-        let [token, cookie] = accounts::resolve(s);
+        let [token, cookie] = if let Some(k) = self.preview_key.take() {
+            [Ok(Some(k)), Ok(None)]
+        } else {
+            accounts::resolve(s)
+        };
         if let Some(err) = accounts::problem(
             token.as_ref().err().copied(),
             cookie.as_ref().err().copied(),
@@ -205,7 +228,9 @@ impl Http {
             return Err(err);
         }
         if let Ok(Some(key)) = token {
-            r = if s.kind == "anthropic" {
+            r = if s.kind == "glm-cn" {
+                r.header("Authorization", key)
+            } else if s.kind == "anthropic" {
                 r.header("x-api-key", key)
                     .header("anthropic-version", "2023-06-01")
             } else {
@@ -230,12 +255,16 @@ impl Http {
             "ollama" => "/api/ps",
             "vllm" | "mlx" => "/v1/models",
             "exporter" | "custom" | "openai" | "anthropic" => "",
+            k if plan_url(k).is_some() && s.valid_plan() && !plan_cli(k) && s.key_ref.is_some() => {
+                ""
+            }
             _ => return Err("Unknown provider"),
         };
         let suffix = endpoint.unwrap_or(suffix);
         let r = self.authorized(reqwest::Method::GET, suffix)?;
         let request = r.build().map_err(|_| "Invalid request headers")?;
-        if endpoint.is_none() && self.id.starts_with("ai-proxy/") {
+        if endpoint.is_none() && (self.id.starts_with("ai-proxy/") || self.id.starts_with("plan/"))
+        {
             self.sent = true;
             *self.gate.lock().unwrap() =
                 Some((Instant::now() + Duration::from_secs(30), self.backoff));
@@ -277,6 +306,9 @@ impl Http {
                 .map_err(|_| "Invalid metrics");
         }
         let v: Value = serde_json::from_slice(&buf).map_err(|_| "Invalid JSON")?;
+        if self.id.starts_with("plan/") {
+            return Ok(v);
+        }
         if v["success"] == false || v["code"].as_i64().is_some_and(|x| x != 0 && x != 200) {
             return Err("Request rejected");
         }
@@ -427,6 +459,9 @@ impl MonitorPlugin for Http {
     async fn collect(&mut self) -> Vec<Card> {
         if let Some(reason) = self.blocked {
             self.auth_error = Some(reason);
+            if self.id.starts_with("plan/") {
+                return self.collect_plan().await;
+            }
             return vec![warning("Unknown", reason)];
         }
         if self.last.is_empty()
@@ -473,6 +508,9 @@ impl MonitorPlugin for Http {
         self.retry_after = 0;
         self.auth_error = None;
         self.sent = false;
+        if self.id.starts_with("plan/") {
+            return self.collect_plan().await;
+        }
         let result = self.request(None).await;
         let mut limited = matches!(result, Err("Rate limited"));
         let mut daily = None;

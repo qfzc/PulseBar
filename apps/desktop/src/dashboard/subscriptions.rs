@@ -2,7 +2,7 @@ use super::*;
 pub(super) use pulsebar_plugins_ai::subscriptions::{AGY, AGY_B, CLAUDE, CODEX};
 use pulsebar_plugins_ai::subscriptions::{Reading, Window, reading};
 pub(super) fn matches_id(id: &str) -> bool {
-    matches!(id, AGY | AGY_B | CODEX | CLAUDE)
+    id.starts_with("plan/") || matches!(id, AGY | AGY_B | CODEX | CLAUDE)
 }
 pub(super) fn now() -> i64 {
     std::time::SystemTime::now()
@@ -45,11 +45,15 @@ pub(super) fn countdown(seconds: i64) -> String {
         return tr("Expired").into();
     }
     let m = seconds.saturating_add(59) / 60;
-    if m >= 1440 {
+    if m >= 1440 && m % 1440 < 60 {
+        msg("{}d", &[&(m / 1440).to_string()])
+    } else if m >= 1440 {
         msg(
             "{}d {}h",
             &[&(m / 1440).to_string(), &(m % 1440 / 60).to_string()],
         )
+    } else if m % 60 == 0 {
+        msg("{}h", &[&(m / 60).to_string()])
     } else if m >= 60 {
         msg("{}h {}m", &[&(m / 60).to_string(), &(m % 60).to_string()])
     } else {
@@ -67,6 +71,140 @@ pub(super) fn pct(v: f64) -> String {
         format!("{v:.0}%")
     }
 }
+#[derive(Debug, PartialEq)]
+pub(super) struct Issue {
+    id: String,
+    key: String,
+    description: String,
+    rank: u8,
+}
+pub(super) fn issues(a: &App, keys: &[String]) -> Vec<Issue> {
+    let mut result = vec![];
+    let clock = now();
+    for id in keys.iter().filter(|k| matches_id(k)) {
+        let Some(r) = a.data.get(id).and_then(reading) else {
+            continue;
+        };
+        let mut add = |rank, key: &str, description| {
+            result.push(Issue {
+                id: id.clone(),
+                key: key.into(),
+                description,
+                rank,
+            })
+        };
+        if let Some(code) = r.error.as_deref() {
+            let status = match code {
+                "plan_auth"
+                | "cli_auth"
+                | "login_required"
+                | "auth_unavailable"
+                | "control_unauthorized" => "Check access",
+                "expired" => "Expired",
+                "rate_limited" => "Rate limited",
+                "no_current_windows" | "no_package" => "No quota data",
+                _ => "Unavailable",
+            };
+            add(2, "", tr(status).to_owned());
+            continue;
+        }
+        for (key, w) in r.windows() {
+            if !current(&r, w, clock) {
+                add(3, key, tr("Expired").to_owned());
+            } else if w.remaining_count == Some(0) || w.remaining_percent == 0. {
+                add(
+                    0,
+                    key,
+                    if w.count_only() {
+                        "0".into()
+                    } else {
+                        "0%".into()
+                    },
+                )
+            } else if w.remaining_percent <= 10. {
+                add(1, key, pct(w.remaining_percent))
+            }
+        }
+    }
+    result.sort_by_key(|item| item.rank);
+    result
+}
+pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
+    let list = issues(a, keys);
+    if list.is_empty() {
+        return None;
+    }
+    let pages = list.len().div_ceil(3);
+    let page = a.issue_page % pages;
+    let mut line = widget::Row::new().align_y(Alignment::Center).spacing(3);
+    for item in list.iter().skip(page * 3).take(3) {
+        let c = if item.rank < 2 && !p.light {
+            rgb(0xffafa6)
+        } else if item.rank < 2 {
+            p.warn
+        } else {
+            p.amber
+        };
+        let budget = if pages > 1 { 8 } else { 10 };
+        let title = account_label(a, &item.id, budget);
+        let period = item.key.rsplit(" · ").next().unwrap_or_default();
+        let state = if pages > 1 && item.description == tr("Check access") {
+            tr("Auth issue").into()
+        } else if period.is_empty() {
+            item.description.clone()
+        } else {
+            format!("{} {}", tr(period), item.description)
+        };
+        let content = widget::column![
+            strong(title)
+                .size(12)
+                .color(p.fg)
+                .wrapping(iced::widget::text::Wrapping::None),
+            strong(short_name(&state, if pages > 1 { 13 } else { 14 }))
+                .wrapping(iced::widget::text::Wrapping::None)
+                .size(12)
+                .color(c)
+        ]
+        .spacing(2);
+        line = line.push(
+            button(content)
+                .padding([4, 4])
+                .width(Fill)
+                .on_press(Msg::QuotaFocus(item.id.clone(), item.key.clone()))
+                .style(move |_, state| button::Style {
+                    background: Some(
+                        alpha(
+                            c,
+                            match state {
+                                button::Status::Hovered => 0.12,
+                                button::Status::Pressed => 0.16,
+                                _ => 0.07,
+                            },
+                        )
+                        .into(),
+                    ),
+                    border: border::rounded(7),
+                    ..Default::default()
+                }),
+        );
+    }
+    if pages > 1 {
+        line = line.push(
+            button(text(format!("{}/{} ›", page + 1, pages)).size(12))
+                .padding(4)
+                .style(button::text)
+                .on_press(Msg::MoreIssues((page + 1) % pages)),
+        );
+    }
+    Some(
+        container(line)
+            .center_y(48)
+            .width(Fill)
+            .padding([0, 4])
+            .style(move |_| p.card(None))
+            .into(),
+    )
+}
 fn current(r: &Reading, w: &Window, clock: i64) -> bool {
     r.error.is_none()
         && (0..r.display_lifetime()).contains(&clock.saturating_sub(r.sampled_at))
@@ -82,15 +220,48 @@ fn compact(key: &str) -> String {
     if duration.is_empty() {
         group
     } else {
-        format!("{} {duration}", trim(&group, 12))
+        format!("{} {}", trim(&group, 12), tr(duration))
     }
 }
 pub(super) fn pin_label(key: &str) -> String {
+    if let Some((k, id)) = key.strip_prefix("@quota:").and_then(|s| s.split_once(':')) {
+        return format!("{} {}", short_name(&name(id), 10), tr(k));
+    }
     let slot = if source(key) == AGY { "A" } else { "B" };
     let name = key.split_once(':').map_or("", |(_, k)| k);
     format!("AG-{slot} {}", compact(name))
 }
+pub(super) fn codex_windows(a: &App) -> (bool, bool) {
+    a.data
+        .get(CODEX)
+        .and_then(reading)
+        .filter(|r| r.error.is_none())
+        .map_or((false, false), |r| {
+            (r.five_hour.is_some(), r.seven_day.is_some())
+        })
+}
+pub(super) fn old_week_pin(a: &App) -> bool {
+    codex_windows(a) == (false, true) && a.config.tray.iter().any(|s| s == CODEX)
+}
+pub(super) fn duplicate_pin(a: &App, key: &str) -> bool {
+    key == CODEX
+        && old_week_pin(a)
+        && a.config
+            .tray
+            .iter()
+            .any(|s| s == "@week:codex-subscription")
+}
 pub(super) fn title(key: &str, s: &Snapshot, graph: bool) -> String {
+    if let Some((k, _)) = key.strip_prefix("@quota:").and_then(|s| s.split_once(':')) {
+        let v = reading(s)
+            .and_then(|r| {
+                r.windows()
+                    .find(|(label, w)| *label == k && current(&r, w, now()))
+                    .map(|(_, w)| pct(w.remaining_percent))
+            })
+            .unwrap_or_else(|| "—".into());
+        return format!("{} {v}", pin_label(key));
+    }
     if matches!(source(key), AGY | AGY_B) {
         let value = reading(s)
             .and_then(|r| {
@@ -101,9 +272,21 @@ pub(super) fn title(key: &str, s: &Snapshot, graph: bool) -> String {
             .unwrap_or_else(|| "—".into());
         return format!("{} {value}", pin_label(key));
     }
-    let weekly = key.starts_with("@week:");
+    let windows = reading(s);
+    if source(key) == CODEX
+        && windows
+            .as_ref()
+            .is_none_or(|r| !r.available || r.error.is_some())
+    {
+        return "Codex —".into();
+    }
+    let weekly = key.starts_with("@week:")
+        || (key == CODEX
+            && windows
+                .as_ref()
+                .is_some_and(|r| r.five_hour.is_none() && r.seven_day.is_some()));
     let label = format!("{} {}", name(source(key)), if weekly { "7d" } else { "5h" });
-    let Some(w) = reading(s).and_then(|r| {
+    let Some(w) = windows.and_then(|r| {
         if weekly {
             r.seven_day.as_ref()
         } else {
@@ -144,6 +327,10 @@ fn groups<'a>(id: &str, r: &'a Reading) -> Vec<Group<'a>> {
         });
     }
     for (k, w) in &r.additional {
+        if id.starts_with("plan/") && !k.contains(" · ") {
+            groups[0].other.push((k, w));
+            continue;
+        }
         let (title, period) = k.rsplit_once(" · ").unwrap_or((k, ""));
         if groups.last().is_none_or(|g| g.name != title) {
             groups.push(Group {
@@ -166,7 +353,95 @@ fn model(s: &str) -> String {
         .trim_end_matches(" models")
         .replace(" and ", "/")
 }
-pub(super) fn symbol(p: Ink, id: &str) -> El<'static> {
+pub(super) fn account_label(a: &App, id: &str, budget: usize) -> String {
+    let full = name(id);
+    // Compare the actual compact labels. Re-trimming alias() here used to
+    // discard its collision suffix for names containing a middle dot.
+    let compact = |s: &str| short_name(&s.replace(" · ", " "), budget);
+    let label = compact(&full);
+    if !id.starts_with("plan/") {
+        return label;
+    }
+    let sources = &a.config.sources;
+    let mut collisions = sources
+        .iter()
+        .filter(|s| s.name != full && compact(&s.name) == label);
+    if let Some(other) = collisions.next() {
+        // Prefer the differing part of a pair over an arbitrary serial number.
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut parts = full.graphemes(true);
+        let mut peer = other.name.graphemes(true);
+        while let (Some(left), Some(right)) = (parts.next(), peer.next()) {
+            if left != right {
+                if collisions.next().is_none()
+                    && !left.trim().is_empty()
+                    && !right.trim().is_empty()
+                {
+                    let mut left_units = budget.saturating_sub(4);
+                    let prefix: String = full
+                        .graphemes(true)
+                        .take_while(|g| {
+                            let width = if g.is_ascii() { 1 } else { 2 };
+                            if width > left_units {
+                                return false;
+                            }
+                            left_units -= width;
+                            true
+                        })
+                        .collect();
+                    return format!("{}…{left}", prefix.trim_end_matches([' ', '·']));
+                }
+                break;
+            }
+        }
+        if let Some(index) = sources.iter().position(|s| s.name == full) {
+            return format!(
+                "#{} {}",
+                index + 1,
+                short_name(&full, budget.saturating_sub(4))
+            );
+        }
+    }
+    label
+}
+fn row_name(a: &App, id: &str) -> String {
+    if id.starts_with("plan/") {
+        account_label(a, id, 10)
+    } else {
+        name(id)
+    }
+}
+pub(super) fn symbol(a: &App, p: Ink, id: &str) -> El<'static> {
+    if let Some(name) = id.strip_prefix("plan/") {
+        let kind = a
+            .config
+            .sources
+            .iter()
+            .find(|s| s.name == name)
+            .map_or("", |s| s.kind.as_str());
+        let (letter, color) = match kind.split('-').next().unwrap_or_default() {
+            "tencent" => ("TC", p.cyan),
+            "glm" => ("GL", p.link),
+            "kimi" => ("K", p.fg),
+            "minimax" => ("MM", p.violet),
+            "ark" => ("AR", p.green),
+            "bl" => ("BL", p.orange),
+            _ => ("·", p.sub),
+        };
+        return container(
+            strong(letter)
+                .size(if letter.len() == 2 { 10 } else { 12 })
+                .color(color),
+        )
+        .center_x(18)
+        .center_y(18)
+        .style(move |_| container::Style {
+            background: Some(alpha(color, 0.14).into()),
+            border: border::rounded(5),
+            ..Default::default()
+        })
+        .into();
+    }
     match id {
         CODEX => p.icon(Icon::Terminal(p.pane), p.fg, 18.),
         CLAUDE => p.icon(Icon::Ray, p.orange, 18.),
@@ -205,8 +480,8 @@ fn usage(w: &Window, include_counts: bool) -> String {
         }
     }
 }
-fn info(w: &Window) -> String {
-    let used = usage(w, true);
+fn info(w: &Window, include_counts: bool) -> String {
+    let used = usage(w, include_counts);
     let reset = w.resets_at.map_or_else(
         || tr("Reset not reported").into(),
         |t| msg("Resets {}", &[&local(t)]),
@@ -323,13 +598,28 @@ pub(super) fn table_height(a: &App, keys: &[String]) -> f32 {
 pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
     let clock = now();
     let width = label_width(a);
-    let header = row![
-        text(tr("Quota left")).width(width).size(12),
-        text(tr("5 hours")).width(Fill).size(12).center(),
-        Space::with_width(14),
-        text(tr("Weekly")).width(Fill).size(12).center()
-    ]
-    .align_y(Alignment::Center);
+    let show_five = keys.iter().any(|id| {
+        a.data.get(id).and_then(reading).is_some_and(|r| {
+            r.error.is_none() && groups(id, &r).iter().any(|g| g.slots[0].is_some())
+        })
+    });
+    let mut header = row![text(tr("Quota left")).width(width).size(12)];
+    if show_five {
+        header = header
+            .push(text(tr("5 hours")).width(Fill).size(12).center())
+            .push(Space::with_width(14));
+    }
+    if show_five
+        || keys.iter().any(|id| {
+            a.data
+                .get(id)
+                .and_then(reading)
+                .is_some_and(|r| r.error.is_none() && r.seven_day.is_some())
+        })
+    {
+        header = header.push(text(tr("Weekly")).width(Fill).size(12).center());
+    }
+    let header = header.align_y(Alignment::Center);
     let mut body = widget::column![
         container(header)
             .padding([0, 6])
@@ -342,7 +632,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
     ];
     for id in keys {
         let mut section = Column::new();
-        let title = row![symbol(p, id), strong(name(id)).size(13)]
+        let title = row![symbol(a, p, id), strong(row_name(a, id)).size(13)]
             .spacing(7)
             .align_y(Alignment::Center);
         let r = a.data.get(id).and_then(reading);
@@ -355,7 +645,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                 let main = g.name.is_empty();
                 if main || g.slots.iter().any(Option::is_some) {
                     let label = if main {
-                        row![symbol(p, id), strong(name(id)).size(13)]
+                        row![symbol(a, p, id), strong(row_name(a, id)).size(13)]
                             .spacing(7)
                             .align_y(Alignment::Center)
                     } else {
@@ -374,7 +664,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                         .spacing(7)
                         .align_y(Alignment::Center)
                     };
-                    let [left, right] = [0, 1].map(|i| {
+                    let window_cell = |i: usize| {
                         let period = ["5h", "7d"][i];
                         let key = if main {
                             period.to_owned()
@@ -382,25 +672,35 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                             format!("{} · {period}", g.name)
                         };
                         cell(a, p, id, &key, r, g.slots[i].map(|(_, w)| w), clock)
-                    });
+                    };
+                    let single_week = show_five && id == CODEX && main && g.slots[0].is_none();
+                    let label = if single_week {
+                        label
+                            .spacing(2)
+                            .push(text(tr("Weekly")).size(12).color(p.sub))
+                    } else {
+                        label
+                    };
+                    let mut line = row![container(label).width(width)];
+                    if show_five {
+                        if single_week {
+                            line = line.push(Space::with_width(Fill));
+                        } else {
+                            line = line.push(window_cell(0));
+                        }
+                        line = line.push(Space::with_width(14));
+                    }
                     section = section.push(
-                        container(
-                            row![
-                                container(label).width(width),
-                                left,
-                                Space::with_width(14),
-                                right
-                            ]
-                            .align_y(Alignment::Center),
-                        )
-                        .center_y(if main { 29 } else { 26 }),
+                        container(line.push(window_cell(1)).align_y(Alignment::Center))
+                            .center_y(if main { 29 } else { 26 }),
                     );
                 }
                 for &(k, w) in &g.other {
                     section = section.push(
                         container(
                             row![
-                                text(short_name(&compact(k), 17))
+                                Space::with_width(if id.starts_with("plan/") { 25 } else { 0 }),
+                                text(short_name(tr(&compact(k)), 17))
                                     .color(p.sub)
                                     .size(12)
                                     .width(Fill),
@@ -470,6 +770,8 @@ pub(super) fn next(a: &App, keys: &[String]) -> Option<(i64, String)> {
                         if id == AGY { "A" } else { "B" },
                         compact(label)
                     )
+                } else if id.starts_with("plan/") {
+                    format!("{} {}", account_label(a, id, 8), tr(label))
                 } else {
                     format!("{} · {}", name(id), tr(label))
                 };
@@ -498,6 +800,8 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         };
         let label = if matches!(id.as_str(), AGY | AGY_B) {
             pin_label(&pin_key(id, key)?)
+        } else if id.starts_with("plan/") {
+            format!("{} {}", account_label(a, id, 10), tr(key))
         } else {
             format!("{} · {}", name(id), tr(key))
         };
@@ -593,10 +897,20 @@ pub(super) fn height(a: &App, id: &str) -> f32 {
         .iter()
         .map(|g| 46. + 56. * (g.slots.iter().flatten().count() + g.other.len()) as f32)
         .sum::<f32>();
-    (h + 142. + extra).min(480.)
+    // A wrapped plan title needs a second line above the window controls.
+    // Larger names remain scrollable within the work area.
+    let title = id.strip_prefix("plan/").map_or(0., |display| {
+        if short_name(display, 26) != display {
+            24.
+        } else {
+            0.
+        }
+    });
+    (h + 142. + extra + title).min(480.)
 }
-fn pin_key(id: &str, key: &str) -> Option<String> {
+pub(super) fn pin_key(id: &str, key: &str) -> Option<String> {
     match id {
+        _ if id.starts_with("plan/") => Some(format!("@quota:{key}:{id}")),
         AGY => Some(format!("@agy-a:{key}")),
         AGY_B => Some(format!("@agy-b:{key}")),
         _ if key == "5h" => Some(id.into()),
@@ -608,8 +922,27 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
     if a.connection.editing(id) {
         return connection::picker(a, id, p);
     }
-    let mut body = Column::new().spacing(8);
-    if let Some(r) = a.data.get(id).and_then(reading) {
+    // Keep the full button hit area when a long name wraps in a short panel.
+    let compact = a.panel_limit.height <= 300. && id.starts_with("plan/");
+    let mut body = Column::new().spacing(if compact { 4 } else { 8 });
+    let reading = a.data.get(id).and_then(reading);
+    if let Some(display) = id.strip_prefix("plan/")
+        && reading
+            .as_ref()
+            .is_none_or(|r| r.error.is_some() || !r.available)
+    {
+        body = body.push(
+            row![
+                symbol(a, p, id),
+                strong(display.to_owned())
+                    .size(14)
+                    .wrapping(widget::text::Wrapping::Glyph)
+                    .width(Fill)
+            ]
+            .spacing(7),
+        );
+    }
+    if let Some(r) = reading {
         if let Some(code) = r.error.as_deref() {
             body = body.push(wrap(p, text(tr(issue(code))).size(13).color(p.sub)));
             if code == "token_login" || code.starts_with("control_") {
@@ -623,7 +956,16 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             }
         } else {
             let clock = now();
-            for g in groups(id, &r) {
+            let focus = a.focus_window.as_deref();
+            let mut sections = groups(id, &r);
+            sections.sort_by_key(|g| {
+                !g.slots
+                    .iter()
+                    .flatten()
+                    .chain(g.other.iter())
+                    .any(|(k, _)| Some(*k) == focus)
+            });
+            for g in sections {
                 let title = if g.name.is_empty() {
                     name(id)
                 } else {
@@ -631,14 +973,19 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                 };
                 let mut card = widget::column![
                     row![
-                        symbol(p, id),
-                        strong(title).size(14).width(Fill),
+                        symbol(a, p, id),
+                        strong(title)
+                            .wrapping(widget::text::Wrapping::Glyph)
+                            .size(14)
+                            .width(Fill),
                         text(tr("Remaining")).size(12).color(p.sub)
                     ]
                     .spacing(7)
                     .align_y(Alignment::Center)
                 ];
-                for (i, (key, w)) in g.slots.into_iter().flatten().chain(g.other).enumerate() {
+                let mut windows: Vec<_> = g.slots.into_iter().flatten().chain(g.other).collect();
+                windows.sort_by_key(|(k, _)| Some(*k) != focus);
+                for (i, (key, w)) in windows.into_iter().enumerate() {
                     if i > 0 {
                         card = card.push(divider(p))
                     }
@@ -648,9 +995,14 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                         other if !key.contains(" · ") && other.len() > 8 => tr("Pool"),
                         other => tr(other),
                     };
-                    let mut line = row![text(label.to_owned()).size(13).width(68)]
-                        .align_y(Alignment::Center)
-                        .spacing(5);
+                    let mut line = row![
+                        text(label.to_owned())
+                            .size(13)
+                            .color(if focus == Some(key) { p.link } else { p.fg })
+                            .width(68)
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(5);
                     if current(&r, w, clock) {
                         let n = w.remaining_percent;
                         if !w.count_only() {
@@ -676,11 +1028,19 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                                 }),
                         );
                         if let Some(k) = pin_key(id, key) {
-                            line = line.push(pin(a, p, &k))
+                            let legacy = id == CODEX
+                                && key == "7d"
+                                && old_week_pin(a)
+                                && !duplicate_pin(a, CODEX);
+                            line = line.push(pin(a, p, if legacy { CODEX } else { &k }))
                         }
                         card = card.push(container(line).center_y(32)).push(
-                            container(text(info(w)).size(12).color(p.sub))
-                                .padding(iced::Padding::default().bottom(8)),
+                            container(
+                                text(info(w, r.source != "tencent-coding"))
+                                    .size(12)
+                                    .color(p.sub),
+                            )
+                            .padding(iced::Padding::default().bottom(if compact { 2 } else { 8 })),
                         );
                     } else {
                         card = card.push(
@@ -700,6 +1060,8 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             "claude-control" => "Claude Code · get_usage",
             "claude-usage" => tr("Claude Code · direct CLI"),
             "codex-app-server" => tr("Codex · direct CLI"),
+            "tencent-coding" => tr("Tencent Cloud"),
+            _ if id.starts_with("plan/") => &r.source,
             _ => tr("Local source"),
         };
         let plan = r
@@ -712,10 +1074,14 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             widget::column![
                 row![
                     text(tr("Source")).size(12).color(p.sub).width(66),
-                    strong(format!("{source}{plan}"))
-                        .size(12)
-                        .align_x(Alignment::End)
-                        .width(Fill)
+                    strong(if r.source == "tencent-coding" {
+                        format!("{source} · {}", tr("Experimental"))
+                    } else {
+                        format!("{source}{plan}")
+                    })
+                    .size(12)
+                    .align_x(Alignment::End)
+                    .width(Fill)
                 ],
                 row![
                     text(if r.error.is_some() {
@@ -779,6 +1145,10 @@ fn tiny_and_empty() {
     assert_eq!(pct(1.), "1%");
     assert_eq!(countdown(0), "Expired");
     assert_eq!(countdown(61), "2m");
+    assert_eq!(countdown(3599), "1h");
+    assert_eq!(countdown(3600), "1h");
+    assert_eq!(countdown(3601), "1h 1m");
+    assert_eq!(countdown(86400), "1d");
 }
 
 #[cfg(test)]
@@ -811,6 +1181,107 @@ mod layout_tests {
         );
     }
     #[test]
+    fn codex_pins_follow_observed_windows_without_rewriting_settings() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        a.config.tray = vec![CODEX.into()];
+        add(&mut a, CODEX, &[("5h", 14., None), ("7d", 32., None)]);
+        assert!(legacy_summary(&a).contains("5h"));
+        let t = now() + 300;
+        add(&mut a, CODEX, &[("7d", 100., Some(t))]);
+        assert_eq!(codex_windows(&a), (false, true));
+        assert!(legacy_summary(&a).contains("7d"));
+        assert_eq!(issues(&a, &visible(&a))[0].key, "7d");
+        assert_eq!(next(&a, &visible(&a)), Some((t, "Codex · 7d".into())));
+        assert!(a.alerts.observe(&a.config, &a.data[CODEX]).is_empty());
+        a.config.tray.push(format!("@week:{CODEX}"));
+        assert_eq!(legacy_summary(&a).matches("Codex").count(), 1);
+        add(&mut a, CODEX, &[]);
+        a.data
+            .get_mut(CODEX)
+            .unwrap()
+            .cards
+            .push(warning("Availability", "login_required"));
+        assert!(!legacy_summary(&a).contains("5h"));
+        assert!(next(&a, &visible(&a)).is_none());
+        assert_eq!(a.config.tray.len(), 2);
+    }
+    #[test]
+    fn compact_labels_keep_distinct_targets() {
+        for names in [
+            ["研发中心华东项目组", "研发中心华南项目组"],
+            ["GLM · Research 甲 account", "GLM · Research 乙 account"],
+        ] {
+            let (mut a, _) = boot(std::time::Instant::now());
+            let ids = names.map(|name| format!("plan/{name}"));
+            for (name, id) in names.iter().zip(&ids) {
+                a.config.sources.push(Source {
+                    name: name.to_string(),
+                    ..Default::default()
+                });
+                add(&mut a, id, &[("5h", 100., None)]);
+            }
+            for budget in [8, 10] {
+                assert_ne!(
+                    account_label(&a, &ids[0], budget),
+                    account_label(&a, &ids[1], budget)
+                );
+            }
+            let list = issues(&a, &ids);
+            assert_eq!(list.len(), names.len());
+            for (item, expected) in list.into_iter().zip(names) {
+                let _ = handle(&mut a, Msg::QuotaFocus(item.id, item.key));
+                assert_eq!(name(a.detail.as_ref().unwrap()), expected);
+                assert_eq!(a.focus_window.as_deref(), Some("5h"));
+            }
+        }
+    }
+    #[test]
+    fn issue_priority_recovery_and_no_fabricated_windows() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        add(&mut a, "plan/Kimi", &[("5h", 95., None)]);
+        add(&mut a, "plan/MiniMax B", &[("7d", 100., None)]);
+        add(&mut a, "plan/GLM", &[]);
+        a.data
+            .get_mut("plan/GLM")
+            .unwrap()
+            .cards
+            .push(warning("Availability", "plan_auth"));
+        add(&mut a, "plan/Tencent", &[("5h", 8., Some(now() + 600))]);
+        add(&mut a, "plan/expired", &[("5h", 100., Some(now() - 2))]);
+        let keys = visible(&a);
+        let summary = issues(&a, &keys);
+        assert_eq!(
+            summary
+                .iter()
+                .map(|i| (i.id.as_str(), i.key.as_str(), i.rank))
+                .collect::<Vec<_>>(),
+            [
+                ("plan/MiniMax B", "7d", 0),
+                ("plan/Kimi", "5h", 1),
+                ("plan/GLM", "", 2),
+                ("plan/expired", "5h", 3)
+            ]
+        );
+        let original = a.config.tray.clone();
+        let _ = handle(
+            &mut a,
+            Msg::QuotaFocus(summary[0].id.clone(), summary[0].key.clone()),
+        );
+        assert_eq!(a.detail.as_deref(), Some("plan/MiniMax B"));
+        assert_eq!(a.focus_window.as_deref(), Some("7d"));
+        a.home();
+        assert!(a.focus_window.is_none());
+        assert_eq!(a.config.tray, original);
+        assert_eq!(visible(&a), keys);
+        for k in ["plan/Kimi", "plan/MiniMax B", "plan/GLM", "plan/expired"] {
+            add(&mut a, k, &[("7d", 0., None)]);
+        }
+        assert!(issues(&a, &keys).is_empty());
+        assert!(next(&a, &keys).unwrap().1.starts_with("Tencent"));
+        a.data.remove("plan/Tencent");
+        assert!(issues(&a, &keys).is_empty());
+    }
+    #[test]
     fn combined_fits_and_custom_order_survives() {
         let (mut a, _) = boot(std::time::Instant::now());
         let t = now() + 90;
@@ -830,7 +1301,7 @@ mod layout_tests {
         assert_eq!(visible(&a), [CPU, GPU, MEM, NET, DISK, CODEX, CLAUDE, AGY]);
         for width in [320., 352., 360.] {
             a.panel_limit.width = width;
-            assert_eq!(overview::height(&a), 458.);
+            assert_eq!(overview::height(&a), 480.);
         }
         assert_eq!(next(&a, &visible(&a)), Some((t, "Codex · 5h".into())));
         a.config.panel_order = [CLAUDE, NET, CODEX, MEM, AGY, CPU, GPU, DISK]

@@ -91,7 +91,105 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
             d.provider == kind,
         ))
     }
-    col = col.push(types);
+    let plan = plan_url(&d.provider);
+    col = col.push(
+        types.push(chip(
+            p,
+            tr("Plans"),
+            plan.is_none()
+                .then_some(Msg::Account(E::Provider("glm-cn"))),
+            plan.is_some(),
+        )),
+    );
+    if plan.is_some() {
+        col = col.push(section(p, tr("Coding plans · China")));
+        let family = d.provider.split('-').next().unwrap_or_default();
+        for group in [
+            [
+                ("glm-cn", "GLM"),
+                ("kimi-code", "Kimi Code"),
+                ("minimax-cn", "MiniMax"),
+            ],
+            [
+                ("bl-coding", "Bailian"),
+                ("ark-coding", "Volc Ark"),
+                ("tencent-coding", "Tencent Cloud"),
+            ],
+        ] {
+            let mut providers = iced::widget::Row::new().spacing(4);
+            for (kind, title) in group {
+                let active = kind.split('-').next() == Some(family);
+                providers = providers.push(chip(
+                    p,
+                    tr(title),
+                    Some(Msg::Account(E::Provider(if active {
+                        PLANS
+                            .iter()
+                            .find(|x| x.0 == d.provider)
+                            .map_or(kind, |x| x.0)
+                    } else {
+                        kind
+                    }))),
+                    active,
+                ));
+            }
+            col = col.push(providers);
+        }
+        let mut variants = iced::widget::Row::new().spacing(4);
+        for &(kind, _, _) in PLANS
+            .iter()
+            .filter(|(kind, _, _)| kind.split('-').next() == Some(family))
+        {
+            let title = match kind {
+                "glm-cn" => "Coding Plan",
+                "kimi-legacy" => "Legacy · weekly",
+                "kimi-code" => "Current · shared",
+                "minimax-cn" => "M / Token",
+                "minimax-token" => "Old Token",
+                "minimax-coding" => "Old Coding",
+                "bl-team" => "Team",
+                "bl-token" => "Token Plan",
+                "ark-agent" => "Agent Plan",
+                _ => "Coding Plan",
+            };
+            variants = variants.push(chip(
+                p,
+                tr(title),
+                Some(Msg::Account(E::Provider(kind))),
+                kind == d.provider,
+            ));
+        }
+        col = col.push(variants);
+    }
+    let cli = plan_cli(&d.provider);
+    let tc = d.provider == "tencent-coding";
+    if let Some(url) = plan {
+        let hint = if tc {
+            tr("Experimental · Python 3 + tccli + Tencent SDK. Named STS profile with DescribePkg only.")
+                .to_owned()
+        } else if cli {
+            let name = if d.provider.starts_with("ark-") {
+                "arkcli"
+            } else {
+                "bl"
+            };
+            if d.fields[2].trim().is_empty() {
+                msg(
+                    "{} · Shared active login. A nickname does not switch accounts.",
+                    &[name],
+                )
+            } else {
+                msg("{} · Only the selected profile is used.", &[name])
+            }
+        } else {
+            format!(
+                "{} · {}",
+                tr("Subscription key"),
+                url.split('/').nth(2).unwrap_or_default()
+            )
+        };
+        col = col.push(text(hint).color(p.sub).size(12));
+    }
     if d.before.as_ref().is_some_and(|s| s.kind != d.provider) {
         col=col.push(text(tr("Saving resets custom paths, user ID, credentials and the old alert. Enter new values below.")).size(12).color(p.warn));
     }
@@ -113,13 +211,32 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
     for (i, (label, hint)) in [
         (tr("Account name"), tr("Personal")),
         (tr("Service base URL"), "https://api.example.org"),
-        (tr("User ID"), tr("Optional numeric ID")),
+        if cli {
+            (
+                tr("CLI profile"),
+                if tc {
+                    tr("Required · temporary credentials")
+                } else {
+                    tr("Blank uses active profile")
+                },
+            )
+        } else {
+            (tr("User ID"), tr("Optional numeric ID"))
+        },
         (
-            tr("Access token"),
+            if plan.is_some() {
+                tr("Subscription key")
+            } else {
+                tr("Access token")
+            },
             hint(
                 0,
                 same.is_some_and(|s| s.key_ref.is_some()),
-                tr("Bearer token, if needed"),
+                if plan.is_some() {
+                    tr("Subscription key")
+                } else {
+                    tr("Bearer token, if needed")
+                },
             ),
         ),
         (
@@ -131,7 +248,9 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
             ),
         ),
         (
-            if d.provider == "sub2api" {
+            if plan.is_some() {
+                tr("Alert when remaining ≤ (%)")
+            } else if d.provider == "sub2api" {
                 tr("Low balance  ·  provider units")
             } else {
                 tr("Low balance  ·  quota")
@@ -142,6 +261,9 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
     .into_iter()
     .enumerate()
     {
+        if plan.is_some() && (matches!(i, 1 | 4) || cli && i == 3 || !cli && i == 2) {
+            continue;
+        }
         let field = text_input(hint, &d.fields[i])
             .id(format!("field-{i}"))
             .secure(i == 3 || i == 4)
@@ -168,13 +290,29 @@ pub(super) fn editor<'a>(a: &App, p: Ink, d: &'a account::Draft) -> El<'a> {
 
         col = col.push(column![section(p, label), field].spacing(3))
     }
-    col = col.push(
+    if plan.is_some() {
+        col = col.push(chip(
+            p,
+            if d.pending.is_some() {
+                tr("Checking…")
+            } else {
+                tr("Preview limits")
+            },
+            d.pending.is_none().then_some(Msg::Account(E::Preview)),
+            false,
+        ));
+        if let Some(v) = &d.preview {
+            col = col.push(text(v.clone()).size(12).color(p.cyan));
+        }
+    } else {
+        col = col.push(
         text(tr(
             "Credentials stay in the system store. Changing provider or URL clears both inputs.",
         ))
         .size(12)
         .color(p.sub),
     );
+    }
     if d.before.is_some() {
         col = col.push(chip(
             p,
@@ -212,7 +350,7 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
     let mut empty = true;
     for s in a.config.sources.iter().filter(|s| supported(s)) {
         empty = false;
-        let id = format!("ai-proxy/{}", s.name);
+        let id = s.account_id();
         let enabled = !a.config.disabled.contains(&id);
         let mut group = column![
             row![
@@ -235,6 +373,56 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
             .align_y(Alignment::Center)
         ]
         .spacing(6);
+        if id.starts_with("plan/") {
+            let status = if enabled {
+                a.data
+                    .get(&id)
+                    .and_then(pulsebar_plugins_ai::subscriptions::reading)
+                    .map_or_else(
+                        || tr("Checking…").into(),
+                        |r| {
+                            r.error.as_deref().map_or_else(
+                                || {
+                                    r.windows()
+                                        .map(|(k, w)| {
+                                            format!(
+                                                "{} {}",
+                                                tr(k),
+                                                subscriptions::pct(w.remaining_percent)
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(" · ")
+                                },
+                                |e| tr(subscriptions::issue(e)).to_owned(),
+                            )
+                        },
+                    )
+            } else {
+                tr("  ·  Paused").into()
+            };
+            group = group.push(
+                text(format!(
+                    "{}   {status}",
+                    if plan_cli(&s.kind) {
+                        format!(
+                            "{} · {}",
+                            s.kind,
+                            s.plan_profile.as_deref().unwrap_or(tr("Active profile"))
+                        )
+                    } else {
+                        s.kind.clone()
+                    }
+                ))
+                .size(12)
+                .color(p.sub),
+            );
+            if enabled {
+                group = group.push(chip(p, tr("Details"), Some(Msg::Detail(Some(id))), false));
+            }
+            col = col.push(group);
+            continue;
+        }
         let mut status = s.kind.clone();
         let mut details = Column::new().spacing(4);
         if !enabled {
@@ -310,9 +498,9 @@ pub(super) fn list(a: &App, p: Ink) -> El<'static> {
     }
     col = col.push(
         text(if empty {
-            tr("Add a provider to track balance and spending.")
+            tr("Add a coding plan or balance account.")
         } else {
-            tr("Pin Balance or Today to the menu bar.")
+            tr("Pin metrics from details or menu settings.")
         })
         .size(12)
         .color(p.sub),

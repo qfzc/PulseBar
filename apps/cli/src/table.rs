@@ -196,7 +196,10 @@ pub fn render(data: &[Snapshot], width: usize, forecast: Option<&Forecast>) -> S
         if let Some(r) = pulsebar_plugins_ai::subscriptions::reading(s) {
             for (key, w) in [("5h", r.five_hour.as_ref()), ("7d", r.seven_day.as_ref())]
                 .into_iter()
-                .filter(|_| r.source != "agy-usage")
+                .filter(|(_, w)| {
+                    r.source != "agy-usage"
+                        && (!(s.id == CODEX || s.id.starts_with("plan/")) || w.is_some())
+                })
                 .chain(r.additional.iter().map(|(k, w)| (k.as_str(), Some(w))))
             {
                 let key = key.rsplit_once(" · ").map_or_else(

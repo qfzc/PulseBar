@@ -23,6 +23,8 @@ use tray_icon::{
 #[derive(Debug, Clone)]
 enum Msg {
     Open,
+    QuotaFocus(String, String),
+    MoreIssues(usize),
     Present,
     Connection(connection::Event),
     Forecast(forecast::Event),
@@ -44,10 +46,12 @@ enum Msg {
     #[cfg(target_os = "macos")]
     Highlight(bool),
     #[cfg(target_os = "macos")]
-    Pointer(f64, f64, bool),
+    Pointer(f64, f64, probe::Pointer),
     #[cfg(target_os = "macos")]
     PointerEnd,
     Flush,
+    #[cfg(target_os = "macos")]
+    Trim(window::Id),
     Detail(Option<String>),
     Panel(String),
     MoveRow(String, bool),
@@ -84,6 +88,9 @@ struct App {
     last_display: dashboard::Display,
     tray_width: f32,
     pending: bool,
+    last_hardware_write: Option<std::time::Instant>,
+    #[cfg(target_os = "macos")]
+    closed_panel: Option<window::Id>,
     id: Option<window::Id>,
     data: BTreeMap<String, Snapshot>,
     config: Config,
@@ -98,6 +105,9 @@ struct App {
     connection: connection::State,
     forecast: forecast::State,
     checking: std::collections::BTreeSet<String>,
+    memory: Vec<f32>,
+    issue_page: usize,
+    focus_window: Option<String>,
     quota_hover: Option<(String, String)>,
     panel_limit: Size,
     layout: position::Layout,
@@ -382,6 +392,10 @@ fn subscription() -> Subscription<Msg> {
     Subscription::batch([
         Subscription::run(events),
         event::listen_raw(|e, _, id| match e {
+            Event::Mouse(_) => {
+                probe::mark("mouse");
+                None
+            }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Tab),
                 modifiers,
@@ -435,6 +449,9 @@ fn boot(now: std::time::Instant) -> (App, Task<Msg>) {
             last_display: Default::default(),
             tray_width: 240.,
             pending: false,
+            last_hardware_write: None,
+            #[cfg(target_os = "macos")]
+            closed_panel: None,
             id: None,
             data: BTreeMap::new(),
             config: Config::default(),
@@ -449,6 +466,9 @@ fn boot(now: std::time::Instant) -> (App, Task<Msg>) {
             connection: Default::default(),
             forecast: Default::default(),
             checking: Default::default(),
+            memory: Vec::new(),
+            issue_page: 0,
+            focus_window: None,
             quota_hover: None,
             panel_limit: position::DEFAULT,
             layout: Default::default(),
@@ -508,14 +528,25 @@ fn events() -> impl iced::futures::Stream<Item = Msg> {
                         "next-field" => Msg::Account(account::Event::Next(false)),
                         "prev-field" => Msg::Account(account::Event::Next(true)),
                         #[cfg(target_os = "macos")]
-                        _ if line.starts_with("click ") || line.starts_with("hover ") => {
+                        _ if line.starts_with("click ")
+                            || line.starts_with("hover ")
+                            || line.starts_with("press ") =>
+                        {
                             let Some((x, y)) = line[6..].split_once(' ') else {
                                 continue;
                             };
                             let (Ok(x), Ok(y)) = (x.parse(), y.parse()) else {
                                 continue;
                             };
-                            Msg::Pointer(x, y, line.starts_with("click"))
+                            Msg::Pointer(
+                                x,
+                                y,
+                                match &line[..5] {
+                                    "click" => probe::Pointer::Click,
+                                    "press" => probe::Pointer::Press,
+                                    _ => probe::Pointer::Hover,
+                                },
+                            )
                         }
                         _ if line.starts_with("sample ") && diagnostic("--replay") => {
                             let Some((key, value)) = line[7..].split_once(' ') else {
@@ -539,14 +570,24 @@ fn events() -> impl iced::futures::Stream<Item = Msg> {
                                 true,
                             )
                         }
-                        _ if line.starts_with("frame ") && diagnostic("--layout-replay") => {
+                        _ if line.starts_with("frame ")
+                            && (diagnostic("--layout-replay") || diagnostic("--plan-replay")) =>
+                        {
                             let Ok(snapshot) = serde_json::from_str::<Snapshot>(&line[6..]) else {
                                 continue;
                             };
-                            if !matches!(snapshot.id.as_str(), "sys-core" | "gpu-local") {
-                                continue;
+                            if snapshot.id.starts_with("plan/")
+                                && diagnostic("--temporary-credentials")
+                            {
+                                Msg::Data(snapshot, false)
+                            } else {
+                                if !diagnostic("--layout-replay")
+                                    || !matches!(snapshot.id.as_str(), "sys-core" | "gpu-local")
+                                {
+                                    continue;
+                                }
+                                Msg::Data(snapshot, true)
                             }
-                            Msg::Data(snapshot, true)
                         }
                         "pin-system" => Msg::Tray("sys-core".into()),
                         "pin-gpu" => Msg::Tray("gpu-local".into()),
@@ -610,7 +651,9 @@ fn events() -> impl iced::futures::Stream<Item = Msg> {
         if _watch.is_err() {
             eprintln!("Configuration watcher unavailable");
         }
+        probe::mark("watch");
         let initial = Config::read();
+        probe::mark("read");
         let mut invalid = initial.is_none();
         let mut cfg = initial.unwrap_or_default();
         let (out, mut data) = mpsc::unbounded_channel::<(u64, Snapshot, bool)>();
@@ -642,13 +685,15 @@ fn events() -> impl iced::futures::Stream<Item = Msg> {
                         .cloned()
                         .map(|mut s| {
                             s.balance_alert = None;
-                            let valid = pulsebar_plugins_ai::accounts::validate(&cfg, &s).is_ok();
+                            let valid = pulsebar_plugins_ai::accounts::validate(&cfg, &s).is_ok()
+                                && !cfg.duplicate_plan(&s);
                             (s, valid)
                         }),
                     _ => None,
                 };
                 pending.insert(id, (source, p));
             }
+            probe::mark("providers");
             // Keep offsets, rate limits and timers when unrelated settings change.
             jobs.retain(|id, (_, old, _)| pending.get(id).is_some_and(|(new, _)| new == old));
             for (id, (source, p)) in pending {
@@ -722,6 +767,9 @@ fn update(a: &mut App, m: Msg) -> Task<Msg> {
     task
 }
 fn request_refresh(a: &mut App, id: &str) {
+    if matches!(id, "sys-core" | "gpu-local") {
+        a.last_hardware_write = None;
+    }
     if id == pulsebar_plugins_ai::subscriptions::CODEX {
         a.forecast.refresh();
     }
@@ -738,9 +786,14 @@ fn request_refresh(a: &mut App, id: &str) {
 }
 impl App {
     fn home(&mut self) {
+        if let Some(d) = self.editor.as_mut() {
+            d.pending = None;
+        }
         self.settings = false;
         self.detail = None;
         self.quota_hover = None;
+        self.issue_page = 0;
+        self.focus_window = None;
         self.connection.suspend();
         self.editing = false;
     }
@@ -765,6 +818,7 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
     }
     match m {
         Msg::QuotaHover(key, inside) => {
+            probe::mark("hover");
             // Crossing columns can dispatch the new enter before the old exit.
             if inside && !a.settings && a.detail.is_none() {
                 a.quota_hover = Some(key)
@@ -796,7 +850,14 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             a.connection.close();
         }
         Msg::Account(e) => return account::event(a, e),
+        Msg::MoreIssues(page) => a.issue_page = page,
+        Msg::QuotaFocus(id, k) => {
+            let task = handle(a, Msg::Detail(Some(id)));
+            a.focus_window = Some(k);
+            return task;
+        }
         Msg::Detail(id) => {
+            a.focus_window = None;
             a.settings = false;
             a.editing = false;
             a.connection.suspend();
@@ -985,10 +1046,10 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
         #[cfg(target_os = "macos")]
         Msg::PointerEnd => {}
         #[cfg(target_os = "macos")]
-        Msg::Pointer(x, y, click) => {
+        Msg::Pointer(x, y, action) => {
             if let Some(id) = a.id {
                 return window::run_with_handle(id, move |h| {
-                    probe::pointer(h, x, y, click);
+                    probe::pointer(h, x, y, action);
                     Msg::PointerEnd
                 });
             }
@@ -1022,6 +1083,18 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 if diagnostic("--probe") {
                     eprintln!("Closed")
                 }
+                #[cfg(target_os = "macos")]
+                {
+                    a.closed_panel = Some(id);
+                    return Task::batch([
+                        window::close(id),
+                        Task::perform(
+                            async { tokio::time::sleep(std::time::Duration::from_secs(5)).await },
+                            move |_| Msg::Trim(id),
+                        ),
+                    ]);
+                }
+                #[cfg(not(target_os = "macos"))]
                 return window::close(id);
             }
         }
@@ -1086,6 +1159,14 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        Msg::Trim(id) => {
+            if a.id.is_none() && a.closed_panel == Some(id) {
+                a.closed_panel = None;
+                surface::release_idle_memory();
+                probe::mark("trim");
+            }
+        }
         Msg::Flush => {
             probe::mark("flush");
             a.pending = false;
@@ -1131,6 +1212,7 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             if !a.data.contains_key("sys-core") {
                 a.net = Default::default();
                 a.stamps[0].clear();
+                a.memory.clear();
             }
             a.checking.retain(|id| s.contains_key(id));
             a.connection
@@ -1222,6 +1304,12 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             .is_err();
         }
         Msg::Toggle(id) => {
+            if let Some(d) = a.editor.as_mut()
+                && d.before.as_ref().is_some_and(|s| s.account_id() == id)
+            {
+                d.pending = None;
+                d.preview = None;
+            }
             if a.connection.editing(&id) {
                 a.connection.close();
             }
@@ -1285,10 +1373,21 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
         },
         Msg::Data(s, fresh) => {
             a.checking.remove(&s.id);
+            if s.id == pulsebar_plugins_ai::subscriptions::CODEX
+                && a.quota_hover.as_ref().is_some_and(|(id, _)| id == &s.id)
+            {
+                a.quota_hover = None;
+            }
             if dashboard::is_subscription(s.id.as_str()) {
                 a.connection.observe(&s);
             }
             if diagnostics() {
+                probe::mark(match s.id.as_str() {
+                    "sys-core" => "cpu",
+                    "gpu-local" => "gpu",
+                    id if id.starts_with("plan/") => "plan",
+                    _ => "other",
+                });
                 eprintln!("Snapshot open={}", a.id.is_some())
             }
             if s.id == "gpu-local" {
@@ -1305,6 +1404,14 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 }
             }
             if s.id == "sys-core" {
+                if let Some(n) = dashboard::memory_load(&s) {
+                    a.memory.push(n);
+                    if a.memory.len() > 60 {
+                        a.memory.remove(0);
+                    }
+                } else {
+                    a.memory.clear();
+                }
                 a.stamps[0].push(std::time::Instant::now());
                 if a.stamps[0].len() > 60 {
                     a.stamps[0].remove(0);
@@ -1344,11 +1451,24 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 )
             });
             let changed = a.config.tray.iter().any(|k| dashboard::source(k) == s.id);
+            // Only pace background hardware title writes. Samples, history,
+            // notifications and subscription updates always run at full rate.
+            let pace = cfg!(target_os = "macos")
+                && a.id.is_none()
+                && a.tray.is_some()
+                && defer_title(
+                    a.data.get(&s.id),
+                    &s,
+                    a.last_hardware_write.map(|t| t.elapsed()),
+                );
             a.data.insert(s.id.clone(), s);
-            if !changed {
+            if !changed || pace {
                 return Task::none();
             }
-            if a.config.tray.len() > 1 && !urgent {
+            // A visible macOS panel already redraws on Data. A second Flush
+            // would rebuild the same view solely to update the tray.
+            let visible_panel = cfg!(target_os = "macos") && a.id.is_some();
+            if !visible_panel && a.config.tray.len() > 1 && !urgent {
                 if !a.pending {
                     a.pending = true;
                     return Task::perform(
@@ -1409,6 +1529,64 @@ fn status_text(raw: &str) -> String {
     }
     raw.to_owned()
 }
+fn defer_title(
+    previous: Option<&Snapshot>,
+    next: &Snapshot,
+    elapsed: Option<std::time::Duration>,
+) -> bool {
+    if !matches!(next.id.as_str(), "sys-core" | "gpu-local")
+        || elapsed.is_none_or(|t| t.as_secs() >= 6)
+    {
+        return false;
+    }
+    let normal = |s: &Snapshot| {
+        !s.cards.is_empty()
+            && !s.cards.iter().any(|c| {
+                matches!(
+                    c,
+                    Card::MetricValue {
+                        status: Status::Alert | Status::Warn,
+                        ..
+                    }
+                )
+            })
+    };
+    previous.is_some_and(|old| {
+        normal(old)
+            && normal(next)
+            && old.cards.len() == next.cards.len()
+            && old.summary.contains("Unknown") == next.summary.contains("Unknown")
+    })
+}
+
+#[test]
+fn background_title_only_coalesces_routine_hardware() {
+    let mut s = Snapshot {
+        id: "sys-core".into(),
+        name: String::new(),
+        summary: "CPU 32%".into(),
+        cards: vec![metric("CPU", 32, "%")],
+    };
+    let recent = Some(std::time::Duration::from_secs(2));
+    assert!(defer_title(Some(&s), &s, recent));
+    assert!(!defer_title(Some(&s), &s, None));
+    assert!(!defer_title(None, &s, recent));
+    assert!(!defer_title(
+        Some(&s),
+        &s,
+        Some(std::time::Duration::from_secs(6))
+    ));
+    let ok = s.clone();
+    if let Card::MetricValue { status, .. } = &mut s.cards[0] {
+        *status = Status::Alert;
+    }
+    assert!(!defer_title(Some(&ok), &s, recent));
+    assert!(!defer_title(Some(&s), &ok, recent));
+    s = ok;
+    s.id = "plan/account".into();
+    assert!(!defer_title(Some(&s), &s, recent));
+}
+
 fn refresh_summary(a: &mut App) {
     #[cfg(target_os = "macos")]
     if let Some(tray) = &a.tray {
@@ -1422,6 +1600,7 @@ fn refresh_summary(a: &mut App) {
     if let Some(tray) = &a.tray
         && &a.last_display.title != title
     {
+        a.last_hardware_write = Some(std::time::Instant::now());
         tray.summary(
             title,
             title.contains('\n') != a.last_display.title.contains('\n'),

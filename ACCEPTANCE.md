@@ -31,3 +31,21 @@ cargo build --workspace --release --locked
 The Package workflow tests and builds the desktop and CLI for both macOS
 architectures, Windows and Linux. See the README for local macOS packaging and
 negative archive checks. Keep generated archives and screenshots outside Git.
+
+## Build scripts and optional integration tests
+
+The Package workflow uses `scripts/package.py`, `scripts/package_regression.py`
+and `scripts/notices.py`. The macOS checks import `measure.py` and
+`window_check.py`. Local window checks also compile `window_pixels.swift`.
+Developer scripts and test fixtures do not ship in the release archives.
+
+Run the following checks separately from the repository root. The standard
+Rust suite covers weekly-only and dual-window Codex responses, provider
+parsing, notification recovery and disabled collectors.
+
+- On macOS with Python 3.11+ and a release build, run
+  `python3 -I tests/integration/plan_lifecycle.py`. It uses a disposable
+  CLI to check refresh cooldown, alert deduplication and cancellation.
+- With tccli, the Tencent Cloud Python SDK and requests available in an
+  isolated Python environment, run `python3 -I tests/integration/tencent_sdk.py`.
+  It uses synthetic STS data and a stub HTTP transport, and blocks socket connections.

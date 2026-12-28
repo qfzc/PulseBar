@@ -3,6 +3,7 @@ mod agy;
 mod smart;
 pub use smart::agy_sleep;
 mod cli;
+pub mod plans;
 pub const AGY: &str = "antigravity-subscription";
 pub const AGY_B: &str = "antigravity-subscription-b";
 pub fn is_agy(id: &str) -> bool {
@@ -94,7 +95,7 @@ impl Reading {
         self.available = self.five_hour.is_some() || self.seven_day.is_some();
         self.available.then_some(self).ok_or(EMPTY)
     }
-    fn windows(&self) -> impl Iterator<Item = (&str, &Window)> {
+    pub fn windows(&self) -> impl Iterator<Item = (&str, &Window)> {
         self.five_hour
             .iter()
             .map(|w| ("5h", w))
@@ -138,7 +139,7 @@ impl Reading {
 }
 /// Typed adapter for desktop and CLI. Card labels are internal keys, never parsed from summary text.
 pub fn reading(s: &Snapshot) -> Option<Reading> {
-    if !matches!(s.id.as_str(), CODEX | CLAUDE | AGY | AGY_B) {
+    if !s.id.starts_with("plan/") && !matches!(s.id.as_str(), CODEX | CLAUDE | AGY | AGY_B) {
         return None;
     }
     let mut r = Reading::default();
@@ -190,8 +191,9 @@ pub fn reading(s: &Snapshot) -> Option<Reading> {
             _ => (),
         }
     }
-    r.available =
-        is_agy(&s.id) && !r.additional.is_empty() || r.five_hour.is_some() || r.seven_day.is_some();
+    r.available = (is_agy(&s.id) || s.id.starts_with("plan/")) && !r.additional.is_empty()
+        || r.five_hour.is_some()
+        || r.seven_day.is_some();
     (!r.source.is_empty()).then_some(r)
 }
 
@@ -238,9 +240,16 @@ fn codex(v: &Value, at: i64) -> Result<Reading> {
     if pools["codex"].is_object()
         && legacy["limitId"] == "codex"
         && main["limitId"].as_str().is_none_or(|id| id == "codex")
-        && ["planType", "accountId", "userId"]
+        // A single weekly main pool is authoritative. A legacy 300-minute
+        // slot cannot add a second window the named pool never declared.
+        && (!["primary","secondary"].iter().any(|k| main[*k]["windowDurationMins"] == 10080)
+            || ["primary","secondary"].iter().any(|k| main[*k]["windowDurationMins"] == 300))
+        // A legacy projection with a missing or different identity must
+        // never hydrate another workspace's primary pool.
+        && ["planType", "accountId", "userId", "workspaceId"]
             .into_iter()
-            .all(|key| legacy[key].is_null() || main[key].is_null() || legacy[key] == main[key])
+            .all(|key| legacy[key] == main[key])
+        && ["accountId", "userId"].into_iter().any(|key| legacy[key].as_str().is_some_and(|v| !v.is_empty()))
     {
         add(legacy, "codex")
     }
@@ -536,6 +545,26 @@ mod tests {
         assert_eq!(reading(&snapshot), Some(r));
     }
     #[test]
+    fn weekly_primary_is_not_a_five_hour_or_a_model_pool() {
+        let mut v = json!({"rateLimits":{"limitId":"codex","primary":{"windowDurationMins":300,"usedPercent":4}},
+        "rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":10080,"usedPercent":100}},
+        "spark":{"primary":{"windowDurationMins":300,"usedPercent":33}}}});
+        for plan in [json!(null), json!("pro")] {
+            v["rateLimits"]["accountId"] = json!("A");
+            v["rateLimitsByLimitId"]["codex"]["accountId"] = json!("A");
+            v["rateLimits"]["planType"] = plan.clone();
+            v["rateLimitsByLimitId"]["codex"]["planType"] = plan;
+            let r = codex(&v, 10).unwrap();
+            assert!(r.five_hour.is_none());
+            assert_eq!(r.seven_day.unwrap().remaining_percent, 0.);
+            assert_eq!(r.additional["spark 300m"].used_percent, 33.);
+            assert_eq!(
+                r.plan.as_deref(),
+                v["rateLimitsByLimitId"]["codex"]["planType"].as_str()
+            );
+        }
+    }
+    #[test]
     fn merge_only_matching_main_pool() {
         let mut v = json!({"rateLimits":{"limitId":"codex","accountId":"A","primary":{"windowDurationMins":300,"usedPercent":4}},"rateLimitsByLimitId":{"codex":{"accountId":"A","secondary":{"windowDurationMins":300,"usedPercent":55,"resetsAt":4},"primary":{"windowDurationMins":10080,"usedPercent":99}}}});
         let r = codex(&v, 10).unwrap();
@@ -616,6 +645,15 @@ fn invalid_codex_times_only_discard_the_bad_slot() {
 
 pub fn issue(code: &str) -> &'static str {
     match code {
+        "plan_auth" => "Check subscription key and permissions",
+        "duplicate_cli" => "Plan and CLI profile already added.",
+        "invalid_profile_name" => "Check the CLI profile name",
+        "tc_sdk" => "Install tccli in Python 3",
+        "no_package" => "No active Coding Plan",
+        "cli_auth" => "Check CLI login and permissions",
+        "cli_failed" => "CLI query failed · Check version and profile",
+        "invalid_quota" => "Invalid quota response",
+        "plan_connection" => "Quota service unavailable",
         "control_not_available" => "CLI reports limits unavailable",
         "control_empty" => "CLI returned no plan windows",
         "control_unauthorized" => "CLI access denied · Check sign-in",

@@ -10,6 +10,8 @@ pub enum Event {
     History(usize, bool),
     Confirm(bool),
     Checked(u64, Checks),
+    Preview,
+    Previewed(u64, std::result::Result<String, &'static str>),
     Save,
     Saved(std::result::Result<(), &'static str>),
     Cancel,
@@ -32,6 +34,9 @@ pub struct Draft {
     pub provider: String,
     pub confirm: bool,
     pub busy: bool,
+    pub preview: Option<String>,
+    preview_id: u64,
+    pub pending: Option<std::sync::Arc<iced::task::Handle>>,
     pub error: Option<&'static str>,
 }
 impl Draft {
@@ -50,7 +55,7 @@ impl Draft {
             fields: [
                 s.name,
                 s.url,
-                s.user_id.unwrap_or_default(),
+                s.plan_profile.or(s.user_id).unwrap_or_default(),
                 String::new(),
                 String::new(),
                 s.balance_alert.map(|x| x.to_string()).unwrap_or_default(),
@@ -58,6 +63,9 @@ impl Draft {
             provider: s.kind,
             confirm: false,
             busy: false,
+            preview: None,
+            preview_id: 0,
+            pending: None,
             error: None,
         }
     }
@@ -82,7 +90,14 @@ impl Draft {
         }
         next.kind = self.provider;
         next.url = url.trim().into();
-        next.user_id = (!user.trim().is_empty()).then(|| user.trim().to_string());
+        let value = (!user.trim().is_empty()).then(|| user.trim().to_string());
+        if plan_cli(&next.kind) {
+            next.plan_profile = value;
+            next.user_id = None
+        } else {
+            next.user_id = value;
+            next.plan_profile = None
+        }
         next.balance_alert = if limit.trim().is_empty() {
             None
         } else {
@@ -157,7 +172,46 @@ pub(super) fn event(a: &mut App, event: Event) -> Task<Msg> {
     if d.busy != matches!(event, Event::Saved(_)) {
         return Task::none();
     }
+    if matches!(
+        event,
+        Event::Input(..) | Event::Provider(_) | Event::Confirm(_) | Event::Save
+    ) {
+        d.pending = None;
+        d.preview = None;
+    }
     match event {
+        Event::Preview if d.pending.is_none() && !d.confirm => {
+            static PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let generation = PREVIEW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            d.preview_id = generation;
+            let kind = d.provider.clone();
+            let key = d.fields[3].trim().to_owned();
+            let old = d.before.clone();
+            let profile = (!d.fields[2].trim().is_empty()).then(|| d.fields[2].trim().to_owned());
+            let (task, handle) = Task::perform(
+                async move {
+                    let r =
+                        pulsebar_plugins_ai::subscriptions::plans::preview(kind, profile, key, old)
+                            .await?;
+                    Ok(r.windows()
+                        .map(|(k, w)| format!("{} {:.1}%", tr(k), w.remaining_percent))
+                        .collect::<Vec<_>>()
+                        .join("   "))
+                },
+                move |result| Msg::Account(Event::Previewed(generation, result)),
+            )
+            .abortable();
+            d.pending = Some(std::sync::Arc::new(handle.abort_on_drop()));
+            d.preview = None;
+            d.error = None;
+            return task;
+        }
+        Event::Previewed(id, result) if id == d.preview_id && d.pending.is_some() => {
+            d.pending = None;
+            d.preview = Some(
+                result.unwrap_or_else(|e| tr(pulsebar_plugins_ai::subscriptions::issue(e)).into()),
+            );
+        }
         #[cfg(target_os = "macos")]
         Event::History(i, redo) if matches!(i, 0 | 1 | 2 | 5) && !d.confirm => {
             if d.history[i].apply(&mut d.fields[i], redo) {
@@ -188,6 +242,18 @@ pub(super) fn event(a: &mut App, event: Event) -> Task<Msg> {
                 #[cfg(target_os = "macos")]
                 {
                     d.history = Default::default();
+                }
+                if plan_url(&d.provider).is_some() || plan_url(kind).is_some() {
+                    d.fields[1] = plan_url(kind).unwrap_or_default().into();
+                    if d.before.is_none()
+                        && (d.fields[0].is_empty() || PLANS.iter().any(|p| tr(p.1) == d.fields[0]))
+                    {
+                        d.fields[0] = PLANS
+                            .iter()
+                            .find(|p| p.0 == kind)
+                            .map_or("", |p| tr(p.1))
+                            .into();
+                    }
                 }
                 d.provider = kind.into();
                 d.fields[2].clear();

@@ -49,6 +49,7 @@ pub(super) fn value(a: &App, key: &str) -> String {
 }
 fn label(key: &str) -> String {
     match source(key) {
+        _ if key.starts_with("@quota:") => subscriptions::pin_label(key),
         AGY | AGY_B => subscriptions::pin_label(key)
             .replace("AG-", "")
             .replace("Gemini", "Gem")
@@ -71,7 +72,15 @@ fn reading(a: &App, key: &str, graphs: bool) -> String {
     let value = value(a, key);
     let mut s = format!(
         "{} {: >width$}",
-        label(key),
+        if source(key) == CODEX {
+            match subscriptions::codex_windows(a) {
+                (false, true) => "Codex 7d".into(),
+                (false, false) => "Codex".into(),
+                _ => label(key),
+            }
+        } else {
+            label(key)
+        },
         value,
         width = if is_subscription(source(key)) { 5 } else { 4 }
     );
@@ -79,6 +88,7 @@ fn reading(a: &App, key: &str, graphs: bool) -> String {
         let graph = match key {
             CPU => Some(mini(a.data.get(CPU).map_or(&[], cpu))),
             GPU => Some(mini(&a.gpu)),
+            MEM => Some(mini(&a.memory)),
             _ if value.ends_with('%') => value
                 .trim_matches(['<', '>', '%'])
                 .parse::<f32>()
@@ -151,7 +161,7 @@ fn compact(a: &App, keys: &[&str], budget: usize, graphs: bool) -> Display {
                     let history = a.net[i]
                         .iter()
                         .rev()
-                        .take(4)
+                        .take(6)
                         .rev()
                         .map(|v| v * 100. / peak)
                         .collect::<Vec<_>>();
@@ -203,6 +213,7 @@ pub(crate) fn display(a: &App) -> Display {
         .tray
         .iter()
         .map(String::as_str)
+        .filter(|key| !subscriptions::duplicate_pin(a, key))
         .filter(|key| a.senders.contains_key(source(key)) || a.data.contains_key(source(key)))
         .collect();
     let width = if cfg!(target_os = "macos") {
@@ -223,8 +234,11 @@ pub(crate) fn display(a: &App) -> Display {
     }
     let budget = (width / 5.6) as usize;
     let result = compact(a, &keys, budget, a.config.tray_graphs);
-    if result.omitted == keys.len() && !keys.is_empty() && a.config.tray_graphs {
-        return compact(a, &keys, budget, false);
+    if result.omitted > 0 && a.config.tray_graphs {
+        let numbers = compact(a, &keys, budget, false);
+        if numbers.omitted < result.omitted {
+            return numbers;
+        }
     }
     result
 }

@@ -1,8 +1,14 @@
 # PulseBar
 
-English · [简体中文](README.zh-CN.md)　|　**Download** [v0.2.18](https://github.com/qfzc/PulseBar/releases/tag/v0.2.18) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/SHA256SUMS)
+**0.3.0** · [China coding plans](docs/coding-plans.md)
 
-**0.2.18** · Antigravity refreshes every 60 minutes when idle and every 10 minutes when active.
+Click the menu bar to open the overview. CPU, GPU and memory trends use existing samples. The overview highlights exhausted windows, 10% or less remaining, source errors and stale data. Click an item to inspect its window. Notifications remain opt-in. A dash marks a missing window. Hover to inspect usage and local reset time.
+
+Settings → General → AI accounts → Add → Plans. Experimental Tencent Cloud monitoring requires Python 3, tccli, the Tencent SDK and a named temporary STS profile. GLM, MiniMax and Kimi require subscription keys. Bailian and Ark use signed-in bl and arkcli profiles. These integrations were tested with simulated responses. Live access depends on the provider and account.
+
+English · [简体中文](README.zh-CN.md)　|　**Download** [v0.3.0](https://github.com/qfzc/PulseBar/releases/tag/v0.3.0) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/SHA256SUMS)
+
+Antigravity refreshes every 60 minutes when idle and every 10 minutes when active.
 
 **Hardware activity and AI quotas in one panel.** PulseBar is a native system
 monitor and AI quota tracker built in Rust for the macOS menu bar and the
@@ -12,14 +18,14 @@ weekly windows and reset times appear when the provider reports them.
 
 | Platform | Desktop + CLI |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.2.18/PulseBar-0.2.18-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-Linux-x64.tar.gz) |
 
 <p><img src="docs/images/overview-light.png" alt="Light overview with CPU, GPU, memory, network and quota remaining" width="46%"> <img src="docs/images/overview-dark.png" alt="Dark overview showing five-hour and weekly quotas by provider" width="46%"></p>
 
-*PulseBar 0.2.16 on macOS. All readings in these screenshots are simulated.*
+*PulseBar 0.3.0 on macOS with simulated data. Codex reports only a weekly window in this example.*
 
 ## Why PulseBar?
 
@@ -147,7 +153,7 @@ to recent activity. One sample is a point, not an extrapolated history.
 Use disabled to stop monitors by ID. Defaults are sys-core, gpu-local, codex-subscription, claude-subscription and antigravity-subscription.
 Installed official CLIs may contact their services using their existing login.
 See [subscription sources](docs/subscriptions.md). Pin Codex or Claude by subscription ID
-for 5h remaining or prefix it with `@week:` for 7d. Missing values stay unknown.
+for the five-hour window or prefix it with `@week:` for weekly remaining. When Codex reports only a weekly window, a legacy Codex pin displays that window without changing the saved configuration.
 For Antigravity, select a reported model group and window in Menu bar. AG-A and AG-B refer to separate agy profiles.
 In Settings use Menu bar for pins, Overview for visibility and order, and
 General to stop a monitor entirely.
@@ -315,23 +321,23 @@ Check deployed versions before configuring credentials.
 The macOS workflow uses `scripts/package.py --target <Rust target> --output package`
 for a single architecture. It uploads that directory after verification and
 negative signature tests. Each job produces one ZIP with the app, CLI and
-examples plus a separate SHA256SUMS and trial notes. The legacy bundle.sh
+examples plus a separate SHA256SUMS and installation notes. The legacy bundle.sh
 only assembles an unsigned development bundle.
 
-For a local trial, build both architectures first. On an Apple Silicon
+For local packaging, build both architectures first. On an Apple Silicon
 Mac with the Intel Rust target installed and Rosetta available, run:
 
 ```sh
 cargo build --release --locked --workspace
 cargo build --release --locked --workspace --target x86_64-apple-darwin
-python3 scripts/package.py
-python3 scripts/package_regression.py dist/local-trial/0.2.18/*.zip
-(cd dist/local-trial/0.2.18 && shasum -a 256 -c SHA256SUMS)
+python3 scripts/package.py --output target/package
+python3 scripts/package_regression.py target/package/*.zip
+(cd target/package && shasum -a 256 -c SHA256SUMS)
 ```
 
 The Python 3.11+ script uses temporary staging directories, signs the
 staged CLI and app ad hoc and verifies both after extraction. The panel
-checks run locally with isolated configuration. See [trial instructions](TRY.md).
+checks run locally with isolated configuration. See [installation instructions](TRY.md).
 
 See [acceptance notes](ACCEPTANCE.md) for validation steps.
 

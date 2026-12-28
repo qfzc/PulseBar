@@ -37,7 +37,7 @@ authentication and the network request. PulseBar writes initialize, initialized
 and account/rateLimits/read over stdio. Only the codex pool's 300 and 10080
 minute slots supply the main two readings. Legacy rateLimits and
 rateLimitsByLimitId.codex are reconciled within one response when the pool and
-identity agree. Other pools stay separate. No account file is opened.
+identity agree. A weekly-only named pool stays weekly-only. Slots are interpreted by duration, independently of primary/secondary position or plan name. Other pools stay separate. No account file is opened.
 
 ### Extra reset forecast
 

@@ -96,7 +96,7 @@ impl Ink {
             sub: pick(0xbfc1d3, 0x4c526a),
             green: pick(0x51cbb0, 0x18816f),
             orange: pick(0xf59871, 0xc35728),
-            amber: pick(0xffbb49, 0xb76300),
+            amber: pick(0xffbb49, 0x803c00),
             cyan: pick(0x76a8ee, 0x2157ac),
             link: pick(0x95bdff, 0x173d85),
             violet: pick(0xad93f1, 0x7758d7),
@@ -121,13 +121,6 @@ impl Ink {
             ..Default::default()
         }
     }
-}
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color::from_rgb(
-        a.r + (b.r - a.r) * t,
-        a.g + (b.g - a.g) * t,
-        a.b + (b.b - a.b) * t,
-    )
 }
 fn regular() -> Font {
     Font {
@@ -710,6 +703,7 @@ const NET: &str = "@network";
 pub(super) fn source(key: &str) -> &str {
     match key {
         MEM | DISK | NET => CPU,
+        _ if key.starts_with("@quota:") => key[7..].split_once(':').map_or(key, |(_, id)| id),
         _ if key.starts_with("@agy-a:") => AGY,
         _ if key.starts_with("@agy-b:") => AGY_B,
         _ => key
@@ -770,10 +764,9 @@ pub(super) fn ordered(a: &App) -> Vec<String> {
             v.push(k.into())
         }
     }
-    v.extend(
-        all.into_iter()
-            .filter(|k| k != CPU && k != GPU && !subscriptions::matches_id(k)),
-    );
+    v.extend(all.into_iter().filter(|k| {
+        k != CPU && k != GPU && (!subscriptions::matches_id(k) || k.starts_with("plan/"))
+    }));
     v.sort_by_key(|k| {
         a.config
             .panel_order
@@ -798,7 +791,7 @@ pub(super) fn height(a: &App) -> f32 {
     }
     if let Some(key) = &a.detail {
         return match key.as_str() {
-            AGY | AGY_B | CODEX | CLAUDE => subscriptions::height(a, key),
+            _ if is_subscription(key) => subscriptions::height(a, key),
             MEM if a
                 .data
                 .get(CPU)
@@ -818,6 +811,11 @@ pub(super) fn height(a: &App) -> f32 {
         };
     }
     overview::height(a)
+}
+pub(super) fn memory_load(s: &Snapshot) -> Option<f32> {
+    bar(s, "Memory")
+        .filter(|(u, t, _)| *t > 0. && (0.0..=*t).contains(u))
+        .map(|(u, t, _)| (100. * u / t) as f32)
 }
 fn cpu(s: &Snapshot) -> &[f32] {
     s.cards
@@ -971,11 +969,11 @@ fn mini(values: &[f32]) -> String {
     let bars: String = values
         .iter()
         .rev()
-        .take(4)
+        .take(6)
         .rev()
         .map(|v| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(v.clamp(0., 100.) * 0.079) as usize])
         .collect();
-    format!("{bars: >4}")
+    format!("{bars: >6}")
 }
 pub(super) use tray::{Display, display as summary};
 fn legacy_summary(a: &App) -> String {
@@ -990,6 +988,9 @@ fn legacy_summary(a: &App) -> String {
                 subscriptions::matches_id(source(key)) || source(key).starts_with("ai-proxy/")
             }));
     for key in &a.config.tray {
+        if subscriptions::duplicate_pin(a, key) {
+            continue;
+        }
         let Some(s) = a.data.get(source(key)) else {
             continue;
         };
@@ -1016,7 +1017,9 @@ fn legacy_summary(a: &App) -> String {
                 format!(
                     "{} {pct: >3.0}%{}",
                     if key == MEM { "RAM" } else { tr("Disk") },
-                    if a.config.tray_graphs {
+                    if a.config.tray_graphs && key == MEM {
+                        format!(" {}", mini(&a.memory))
+                    } else if a.config.tray_graphs {
                         format!(" {}", mini(&[pct as f32]).trim())
                     } else {
                         String::new()
@@ -1685,10 +1688,11 @@ fn settings(a: &App, p: Ink) -> El<'static> {
     col = col.push(wrap(p, notices)).push(section(p, tr("Monitors")));
     let mut monitors = Column::new().spacing(7);
     for key in ids(a) {
-        if a.config.sources.iter().any(|s| {
-            pulsebar_plugins_ai::accounts::supported(s)
-                && key.strip_prefix("ai-proxy/") == Some(s.name.as_str())
-        }) {
+        if a.config
+            .sources
+            .iter()
+            .any(|s| pulsebar_plugins_ai::accounts::supported(s) && key == s.account_id())
+        {
             continue;
         }
         if subscriptions::matches_id(&key) && a.senders.contains_key(&key) {
@@ -1748,6 +1752,20 @@ fn settings(a: &App, p: Ink) -> El<'static> {
     let mut selected_rows = Column::new().spacing(3);
     let mut choices = Column::new().spacing(2);
     let mut pins = ordered(a);
+    for id in ids(a).into_iter().filter(|id| id.starts_with("plan/")) {
+        if let Some(i) = pins.iter().position(|k| k == &id) {
+            let r = a
+                .data
+                .get(&id)
+                .and_then(pulsebar_plugins_ai::subscriptions::reading);
+            pins.splice(
+                i..=i,
+                r.iter()
+                    .flat_map(|r| r.windows())
+                    .filter_map(|(k, _)| subscriptions::pin_key(&id, k)),
+            );
+        }
+    }
     for (id, prefix) in [(AGY, "@agy-a:"), (AGY_B, "@agy-b:")] {
         if let Some(i) = pins.iter().position(|k| k == id) {
             let mut options: Vec<_> = a
@@ -1762,9 +1780,17 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             pins.splice(i..=i, options);
         }
     }
-    for id in [CODEX, CLAUDE] {
-        if let Some(i) = pins.iter().position(|k| k == id) {
-            pins.insert(i + 1, format!("@week:{id}"))
+    if let Some(i) = pins.iter().position(|k| k == CLAUDE) {
+        pins.insert(i + 1, format!("@week:{CLAUDE}"))
+    }
+    let (five, week) = subscriptions::codex_windows(a);
+    if let Some(i) = pins.iter().position(|k| k == CODEX) {
+        pins.remove(i);
+        if week && !subscriptions::old_week_pin(a) {
+            pins.insert(i, format!("@week:{CODEX}"));
+        }
+        if five {
+            pins.insert(i, CODEX.into());
         }
     }
     for id in ids(a).into_iter().filter(|k| k.starts_with("ai-proxy/")) {
@@ -1786,13 +1812,17 @@ fn settings(a: &App, p: Ink) -> El<'static> {
     for key in pins {
         let selected = a.config.tray.contains(&key);
         let enabled = selected || a.senders.contains_key(source(&key));
-        let label = if matches!(source(&key), AGY | AGY_B) {
+        let label = if source(&key) == CODEX
+            && ((!five && !week) || subscriptions::duplicate_pin(a, &key))
+        {
+            name(CODEX)
+        } else if key.starts_with("@quota:") || matches!(source(&key), AGY | AGY_B) {
             subscriptions::pin_label(&key)
         } else if subscriptions::matches_id(source(&key)) {
             format!(
                 "{} · {}",
                 name(source(&key)),
-                if key.starts_with("@week:") {
+                if key.starts_with("@week:") || (key == CODEX && !five && week) {
                     tr("Weekly")
                 } else {
                     tr("5h")
@@ -1830,7 +1860,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             MEM => p.icon(Icon::Memory, p.green, 16.),
             NET => p.icon(Icon::Down, p.cyan, 16.),
             DISK => p.icon(Icon::Disk, p.sub, 16.),
-            _ if is_subscription(source(&key)) => subscriptions::symbol(p, source(&key)),
+            _ if is_subscription(source(&key)) => subscriptions::symbol(a, p, source(&key)),
             _ => p.icon(Icon::Wallet, p.sub, 16.),
         };
         let label = text(short_name(&label, if selected { 19 } else { 26 }))
@@ -2089,7 +2119,11 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     } else if a.settings {
         tr("Settings").into()
     } else if let Some(k) = &a.detail {
-        detail_title(&a.config, &name(k), a.panel_limit.width)
+        if k.starts_with("plan/") {
+            subscriptions::account_label(a, k, if a.panel_limit.width < 340. { 14 } else { 16 })
+        } else {
+            detail_title(&a.config, &name(k), a.panel_limit.width)
+        }
     } else {
         "PulseBar".into()
     };
@@ -2474,6 +2508,6 @@ mod tests {
         assert_eq!(rate(1048576., true), "1.0G");
         assert_eq!(source("@today:ai-proxy/A"), "ai-proxy/A");
         assert_eq!(trim("Long name", 5), "Long…");
-        assert_eq!(mini(&[0., 25., 75., 100.]).chars().count(), 4);
+        assert_eq!(mini(&[0., 25., 75., 100.]).trim().chars().count(), 4);
     }
 }

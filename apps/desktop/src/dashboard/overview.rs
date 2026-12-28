@@ -33,36 +33,98 @@ pub(super) fn load_color(p: Ink, v: f32, c: Color) -> Color {
         c
     }
 }
-fn dial(a: &App, p: Ink, key: &str) -> El<'static> {
-    let (v, c) = match key {
-        CPU => (a.data.get(CPU).and_then(|s| cpu(s).last()).copied(), p.cyan),
-        GPU => (a.gpu.last().copied(), p.violet),
-        _ => (
-            a.data
-                .get(CPU)
-                .and_then(|s| bar(s, "Memory"))
-                .filter(|(_, t, _)| *t > 0.)
-                .map(|(u, t, _)| (100. * u / t) as f32),
-            p.green,
-        ),
+// The three plots use the same fixed percent scale. Missing history stays blank.
+struct Trend<'a>(&'a [f32], Color);
+impl canvas::Program<Msg> for Trend<'_> {
+    type State = ();
+    fn draw(
+        &self,
+        _: &(),
+        r: &Renderer,
+        _: &Theme,
+        b: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut f = frame(r, b);
+        let samples = &self.0[self.0.len().saturating_sub(40)..];
+        let c = self.1;
+        let point = |i: usize, v: f32| {
+            Point::new(
+                b.width - 3. - (samples.len() - 1 - i) as f32 * (b.width - 6.) / 39.,
+                b.height - 3. - v.clamp(0., 100.) * (b.height - 6.) / 100.,
+            )
+        };
+        for level in [0.25, 0.75] {
+            f.fill_rectangle(
+                Point::new(0., b.height * level),
+                Size::new(b.width, 0.55),
+                alpha(c, 0.17),
+            );
+        }
+        if let Some(&last) = samples.last() {
+            let end = point(samples.len() - 1, last);
+            if samples.len() > 1 {
+                let path = |area| {
+                    Path::new(|p| {
+                        p.move_to(point(0, samples[0]));
+                        for (i, &v) in samples.iter().enumerate().skip(1) {
+                            p.line_to(point(i, v))
+                        }
+                        if area {
+                            p.line_to(Point::new(end.x, b.height));
+                            p.line_to(Point::new(point(0, samples[0]).x, b.height));
+                            p.close();
+                        }
+                    })
+                };
+                let fill = canvas::gradient::Linear::new(Point::ORIGIN, Point::new(0., b.height))
+                    .add_stop(0., alpha(c, 0.38))
+                    .add_stop(1., alpha(c, 0.04));
+                f.fill(&path(true), canvas::Gradient::Linear(fill));
+                f.stroke(
+                    &path(false),
+                    Stroke::default().with_width(1.5).with_color(c),
+                );
+            }
+            f.fill(&Path::circle(end, 2.4), c);
+        }
+        vec![f.into_geometry()]
+    }
+}
+fn dial<'a>(a: &'a App, p: Ink, key: &str) -> El<'a> {
+    let (series, c) = match key {
+        CPU => (a.data.get(CPU).map_or(&[][..], cpu), p.cyan),
+        GPU => (a.gpu.as_slice(), p.violet),
+        _ => (a.memory.as_slice(), p.green),
     };
-    let label = v.map_or_else(|| "—".into(), |n| format!("{n:.0}%"));
-    let n = v.unwrap_or_default().clamp(0., 100.);
-    let c = load_color(p, n, c);
-    // A Stack clips its viewport to the dial bounds, losing the scroll
-    // origin needed by Graphic. Keep the value and arc in one frame.
-    let ring = graphic(Ring(
-        n / 100.,
-        c,
-        mix(p.pane, c, if p.light { 0.16 } else { 0.22 }),
-        Some((label, p.fg)),
-    ))
-    .width(69)
-    .height(69);
-    let body = widget::column![ring, text(name(key)).size(13).color(p.fg)]
-        .spacing(2)
-        .align_x(Alignment::Center);
-    clickable(container(body).center_x(Fill).center_y(106), key, p)
+    let n = series.last().copied();
+    let color = load_color(p, n.unwrap_or_default(), c);
+    let value = n.map_or_else(|| "—".into(), |v| format!("{v:.0}"));
+    let title = row![
+        strong(if key == MEM {
+            tr("RAM").to_owned()
+        } else {
+            name(key)
+        })
+        .size(12)
+        .color(p.sub)
+        .width(Fill),
+        strong(value)
+            .size(19)
+            .color(if color == c { p.fg } else { color }),
+        text(if n.is_some() { "%" } else { "" })
+            .size(12)
+            .color(p.sub)
+    ]
+    .align_y(Alignment::Center)
+    .spacing(2);
+    let body =
+        widget::column![title, graphic(Trend(series, color)).width(Fill).height(35)].spacing(4);
+    clickable(
+        container(body).width(Fill).center_y(82).padding([0, 10]),
+        key,
+        p,
+    )
 }
 
 struct Traffic<'a>(&'a [Vec<f32>; 2], Ink);
@@ -253,7 +315,7 @@ pub(super) fn height(a: &App) -> f32 {
                         line + match k[0].as_str() {
                             NET => 50.,
                             DISK => 32.,
-                            _ => 106.,
+                            _ => 82.,
                         }
                     })
                     .sum::<f32>()
@@ -274,6 +336,9 @@ pub(super) fn height(a: &App) -> f32 {
     } else {
         10.
     };
+    if !subscriptions::issues(a, &keys).is_empty() {
+        h += 56.;
+    }
     h.clamp(180., 480.)
 }
 pub(super) fn overview(a: &App, p: Ink) -> El<'_> {
@@ -298,7 +363,9 @@ pub(super) fn overview(a: &App, p: Ink) -> El<'_> {
         .center_x(Fill)
         .into();
     }
-    let mut body = Column::new().spacing(8);
+    let mut body = Column::new()
+        .spacing(8)
+        .push_maybe(subscriptions::summary(a, p, &keys));
     for part in sections(&keys) {
         let key = &part[0];
         body = body.push(match group(key) {

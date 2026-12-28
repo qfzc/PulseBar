@@ -195,7 +195,8 @@ fn rollback(name: &str) {
     }
 }
 pub fn supported(s: &Source) -> bool {
-    matches!(s.kind.as_str(), "new-api" | "one-api" | "sub2api")
+    pulsebar_core::plan_url(&s.kind).is_some()
+        || matches!(s.kind.as_str(), "new-api" | "one-api" | "sub2api")
 }
 fn persist(before: Option<&Source>, after: Option<&Source>) -> Result<()> {
     Config::account(before, after).map_err(|e| match e.kind() {
@@ -230,12 +231,38 @@ pub fn save(before: Option<&Source>, mut s: Source, key: &str, cookie: &str) -> 
         && old.name != s.name
         && old.rate_id.is_none()
     {
-        s.rate_id = Some(format!("ai-proxy/{}", old.name));
+        s.rate_id = Some(old.account_id());
     }
     let same = before.filter(|v| v.url == s.url && v.kind == s.kind);
     s.key_ref = same.and_then(|v| v.key_ref.clone());
     s.cookie_ref = same.and_then(|v| v.cookie_ref.clone());
-    if same.is_none()
+    if pulsebar_core::plan_url(&s.kind).is_some() {
+        if Config::read().is_some_and(|cfg| {
+            cfg.sources
+                .iter()
+                .any(|x| Some(x) != before && x.same_cli(&s))
+        }) {
+            return Err("Plan and CLI profile already added.");
+        }
+        if !s.valid_plan()
+            && pulsebar_core::plan_cli(&s.kind)
+            && s.balance_alert.is_none_or(|n| n <= 100.)
+        {
+            return Err("Check the CLI profile name");
+        }
+        if !s.valid_plan() || !cookie.is_empty() {
+            return Err("Check plan settings and threshold (0–100%).");
+        }
+        if pulsebar_core::plan_cli(&s.kind) {
+            if !key.is_empty() {
+                return Err("Unexpected key");
+            }
+        } else if key.is_empty() && s.key_ref.is_none() {
+            return Err("Enter a subscription key.");
+        }
+    }
+    if !pulsebar_core::plan_cli(&s.kind)
+        && same.is_none()
         && before.is_some_and(|v| v.key_ref.is_some() || v.cookie_ref.is_some())
         && key.is_empty()
         && cookie.is_empty()

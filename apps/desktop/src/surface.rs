@@ -25,10 +25,78 @@ pub(super) fn run(start: Instant) -> iced::Result {
     )?)
 }
 
+// Collectors are mostly waiting for events. Blocking jobs use Tokio's separate pool.
+pub(super) struct DesktopExecutor(tokio::runtime::Runtime);
+
+impl iced::Executor for DesktopExecutor {
+    fn new() -> std::io::Result<Self> {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map(Self)
+    }
+    fn spawn(&self, future: impl Future<Output = ()> + Send + 'static) {
+        drop(self.0.spawn(future));
+    }
+    fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _guard = self.0.enter();
+        f()
+    }
+}
+
+use graphics::text::{
+    cosmic_text::{
+        FontSystem,
+        fontdb::{Database, Source},
+    },
+    font_system,
+};
+
+// There is only one panel. The event thread owns both its renderer and
+// the dormant database. Do not rescan system fonts or change their ids.
+thread_local! {
+    static IDLE_FONTS: std::cell::Cell<Option<Database>> = const { std::cell::Cell::new(None) };
+}
+
+fn resume_fonts() {
+    if let Some(db) = IDLE_FONTS.take() {
+        let mut system = font_system().write().expect("font system");
+        let fonts = system.raw();
+        *fonts = FontSystem::new_with_locale_and_db(fonts.locale().into(), db);
+    }
+}
+
+pub(super) fn release_idle_memory() {
+    // Preserve font ids, locale and embedded faces. Drop shaping caches and
+    // file mappings only after the last panel has stayed closed.
+    if let Ok(mut system) = font_system().try_write() {
+        let fonts = system.raw();
+        let empty = FontSystem::new_with_locale_and_db(fonts.locale().into(), Database::new());
+        let (_, mut db) = std::mem::replace(fonts, empty).into_locale_and_db();
+        let faces: Vec<_> = db
+            .faces()
+            .filter(|f| matches!(f.source, Source::SharedFile(..)))
+            .map(|f| f.id)
+            .collect();
+        for id in faces {
+            db.make_face_data_unshared(id);
+        }
+        IDLE_FONTS.set(Some(db));
+    }
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // Darwin malloc.h: a null zone targets all zones, zero asks for unused pages.
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
 impl iced_winit::Program for App {
     type Message = Msg;
     type Theme = Theme;
-    type Executor = iced::executor::Default;
+    type Executor = DesktopExecutor;
     type Renderer = Renderer;
     type Flags = Instant;
     fn new(start: Instant) -> (Self, Task<Msg>) {
@@ -78,9 +146,18 @@ impl iced_winit::Program for App {
 }
 
 struct Presenter(window::Compositor);
+type MakeSurface = dyn Fn(&mut window::Compositor, u32, u32) -> window::Surface + Send + Sync;
 struct Surface {
     direct: Option<Direct>,
-    fallback: window::Surface,
+    fallback: Option<window::Surface>,
+    create: Box<MakeSurface>,
+    size: (u32, u32),
+}
+impl Surface {
+    fn fallback(&mut self, compositor: &mut window::Compositor) -> &mut window::Surface {
+        self.fallback
+            .get_or_insert_with(|| (self.create)(compositor, self.size.0, self.size.1))
+    }
 }
 struct Direct {
     layer: Retained<CALayer>,
@@ -92,8 +169,11 @@ impl Direct {
             return None;
         };
 
-        // The fallback compositor made the live NSView layer-backed. Called
+        // Make the live NSView layer-backed without allocating a second surface. Called
         // synchronously by iced_winit on AppKit's event thread.
+        unsafe {
+            let _: () = msg_send![handle.ns_view.cast::<AnyObject>().as_ref(), setWantsLayer:true];
+        }
         let parent: Option<Retained<CALayer>> =
             unsafe { msg_send![handle.ns_view.cast::<AnyObject>().as_ref(), layer] };
         let layer = CALayer::new();
@@ -219,15 +299,23 @@ impl Compositor for Presenter {
     }
     fn create_renderer(&self) -> Renderer {
         super::probe::mark("renderer");
+        resume_fonts();
         self.0.create_renderer()
     }
     fn create_surface<W: Window + Clone>(&mut self, w: W, x: u32, y: u32) -> Surface {
-        let fallback = self.0.create_surface(w.clone(), x, y);
         let direct = Direct::attach(&w);
-        Surface { direct, fallback }
+        Surface {
+            direct,
+            fallback: None,
+            create: Box::new(move |c, x, y| c.create_surface(w.clone(), x, y)),
+            size: (x, y),
+        }
     }
     fn configure_surface(&mut self, s: &mut Surface, x: u32, y: u32) {
-        self.0.configure_surface(&mut s.fallback, x, y)
+        s.size = (x, y);
+        if let Some(fallback) = &mut s.fallback {
+            self.0.configure_surface(fallback, x, y)
+        }
     }
     fn fetch_information(&self) -> Information {
         self.0.fetch_information()
@@ -249,7 +337,8 @@ impl Compositor for Presenter {
                 eprintln!("Surface fallback");
             }
         }
-        self.0.present(r, &mut s.fallback, v, bg, o)
+        let fallback = s.fallback(&mut self.0);
+        self.0.present(r, fallback, v, bg, o)
     }
     fn screenshot<T: AsRef<str>>(
         &mut self,
@@ -259,7 +348,8 @@ impl Compositor for Presenter {
         bg: Color,
         o: &[T],
     ) -> Vec<u8> {
-        self.0.screenshot(r, &mut s.fallback, v, bg, o)
+        let fallback = s.fallback(&mut self.0);
+        self.0.screenshot(r, fallback, v, bg, o)
     }
 }
 
