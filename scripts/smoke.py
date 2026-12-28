@@ -9,7 +9,7 @@ import time
 release = Path("target/release").resolve()
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp)
-    env = dict(os.environ, PULSEBAR_HOME=tmp, PULSEBAR_PRIVATE_CANARY="not-for-child")
+    env = dict(os.environ, HOME=tmp, PULSEBAR_HOME=tmp, PULSEBAR_PRIVATE_CANARY="not-for-child")
     config = home / "config.toml"
     (home / "plugins").mkdir()
     probe = home / "plugins/probe"
@@ -53,5 +53,12 @@ printf '[]'
     for command in ["head -c 65537 /dev/zero", "exec sleep 6", "echo invalid-json", "exit 7"]:
         probe.write_text("#!/bin/sh\nread -r line\n" + command + "\n")
         data = json.loads(subprocess.check_output(cli, env=env, timeout=5))
-        assert data[0]["cards"][0]["label"] == "Unknown"
+        assert next(s for s in data if s["id"] == "external/probe")["cards"][0]["label"] == "Unknown"
     print("Child environment, output cap, timeout, malformed JSON and nonzero exit passed")
+    probe.write_text("""#!/bin/sh
+read -r request
+echo '[{"type":"StatusList","items":[{"title":"Test","subtitle":"","badge":"","action_id":"unsupported"}]}]'
+""")
+    data = json.loads(subprocess.check_output(cli, env=env, timeout=5))
+    plugin = next(s for s in data if s["id"] == "external/probe")
+    assert plugin["cards"][0]["items"][0]["action_id"] is None

@@ -1,4 +1,4 @@
-// Standalone test crate compiled only by credential_review.py in a temporary workspace.
+// Standalone test crate compiled only by credentials.py in a temporary workspace.
 use std::{env, fs, path::PathBuf};
 pub enum Error {
     NoEntry,

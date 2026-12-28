@@ -1,7 +1,6 @@
 """Run against a specified CLI binary. No key references, only local HTTP."""
 
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -34,13 +33,13 @@ def check(names):
     config = 'disabled=["sys-core","gpu-local","codex-subscription","claude-subscription","antigravity-subscription","antigravity-subscription-b"]\n'
     for name in names:
         config += f'[[sources]]\nkind="new-api"\nname="{name}"\nurl="http://127.0.0.1:{server.server_port}/{name}/private-path"\n'
-    Path(home, "config.toml").write_text(config)
+    Path(home, "config.toml").write_text(config + '\n[appearance]\nlanguage="en"\n')
 
     def run(*args):
         result = subprocess.run(
             [sys.argv[1], "status", *args],
             env=dict(
-                os.environ, PULSEBAR_HOME=home, NO_PROXY="*", no_proxy="*", COLUMNS="96"
+                HOME=home, LANG="en_US.UTF-8", PULSEBAR_HOME=home, NO_PROXY="*", no_proxy="*", COLUMNS="96"
             ),
             capture_output=True,
             text=True,

@@ -70,7 +70,7 @@ url = "http://127.0.0.1:{server.server_port}/private-path"
     with log.open("w") as output, subprocess.Popen(
             ["target/release/pulsebar-desktop", "--diagnostics", "--probe"],
             stdin=subprocess.PIPE, stderr=output, text=True,
-            env=dict(os.environ, PULSEBAR_HOME=tmp)) as app:
+            env=dict(HOME=tmp, PULSEBAR_HOME=tmp, PATH="/usr/bin:/bin", NO_PROXY="*")) as app:
         try:
             eventually(lambda: len(runs()) == 1 and Stub.calls == 1, "initial collection")
             cfg.write_text('tray = [')

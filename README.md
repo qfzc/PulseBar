@@ -321,8 +321,7 @@ Check deployed versions before configuring credentials.
 The macOS workflow uses `scripts/package.py --target <Rust target> --output package`
 for a single architecture. It uploads that directory after verification and
 negative signature tests. Each job produces one ZIP with the app, CLI and
-examples plus a separate SHA256SUMS and installation notes. The legacy bundle.sh
-only assembles an unsigned development bundle.
+examples plus a separate SHA256SUMS and installation notes.
 
 For local packaging, build both architectures first. On an Apple Silicon
 Mac with the Intel Rust target installed and Rosetta available, run:

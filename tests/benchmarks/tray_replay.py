@@ -1,9 +1,12 @@
 """Compare native title work at fixed input cadence on macOS."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
 import statistics
 import subprocess
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from measure import process, send, wait_for
 
 parser = argparse.ArgumentParser()
@@ -57,5 +60,5 @@ def run(case):
               "real samples", events.count("Snapshot open=false")-2*args.ticks, flush=True)
 
 
-with ThreadPoolExecutor(4) as pool:
-    list(pool.map(run, args.cases))
+for case in args.cases:
+    run(case)

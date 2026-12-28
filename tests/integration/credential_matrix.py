@@ -1,4 +1,4 @@
-"""Additional per-process tests for the isolated build in credential_review.py."""
+"""Additional per-process tests for the isolated build in credentials.py."""
 
 import json, os, subprocess as sp, time
 
@@ -6,7 +6,7 @@ import json, os, subprocess as sp, time
 def matrix(cli, cfg, base, vault, fake, calls):
     trace = vault / "calls"
     env = dict(
-        os.environ, PULSEBAR_HOME=str(cfg.parent), PULSEBAR_TEST_VAULT=str(vault)
+        HOME=str(cfg.parent), NO_PROXY="*", LANG="en_US.UTF-8", PULSEBAR_HOME=str(cfg.parent), PULSEBAR_TEST_VAULT=str(vault)
     )
     second = base[base.index("[[sources]]") :].replace('"Test"', '"Second"')
     other = second.replace('"token"', '"other"').replace("/demo", "/other")

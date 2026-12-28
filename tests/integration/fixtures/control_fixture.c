@@ -37,24 +37,6 @@ int main(int argc, char **argv) {
     }
     const char *dir = getenv("CLAUDE_CONFIG_DIR");
     if (dir && strstr(dir, "/profile")) {
-        const char *flag = getenv("PB_SCENARIO");
-        if (flag) {
-            FILE *scenario = fopen(flag, "r");
-            int choice = scenario ? fgetc(scenario) : 0;
-            if (scenario) fclose(scenario);
-            if (choice == 'H') {
-                FILE *pid = fopen(flag,"w");
-                if (!pid) return 8;
-                fprintf(pid,"%d",getpid());
-                fclose(pid);
-                sleep(35);
-                return 6;
-            }
-            if (choice == 'E') {
-                puts("{\"type\":\"control_response\",\"response\":{\"request_id\":\"pb\",\"subtype\":\"success\",\"response\":{\"rate_limits_available\":false,\"rate_limits\":null}}}");
-                return 0;
-            }
-        }
         FILE *f = fopen(getenv("PB_COUNTER"), "a");
         if (!f) return 7;
         fputs("usage\n",f);

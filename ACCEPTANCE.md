@@ -49,3 +49,32 @@ parsing, notification recovery and disabled collectors.
 - With tccli, the Tencent Cloud Python SDK and requests available in an
   isolated Python environment, run `python3 -I tests/integration/tencent_sdk.py`.
   It uses synthetic STS data and a stub HTTP transport, and blocks socket connections.
+
+## Maintaining checks
+
+Keep packaging and smoke-test entry points in `scripts/`. Put new repeatable
+regressions next to the Rust code or in `tests/integration/` when they need
+separate processes or a native fixture. Check in only reusable tests with
+synthetic inputs, documented prerequisites and a reproducible command.
+Keep one-off screen captures, machine-specific probes and reports under
+the ignored `scripts/local/` directory.
+
+Run these checks from the repository root after a locked release build.
+Use Python 3.11+ and a graphical macOS session for the full set.
+
+- `python3 -I scripts/smoke.py` checks external plugin isolation, invalid
+  output, timeouts and reload. It also runs on graphical Linux.
+- `python3 -I tests/integration/desktop_reload.py` exercises configuration
+  recovery, cancellation and HTTP 429 handling.
+- `python3 -I tests/integration/cli_status.py target/release/pulsebar`
+  verifies CLI text and JSON errors against a loopback server.
+- `python3 -I tests/integration/credentials.py --desktop` builds a temporary
+  workspace offline with a file-backed mock keyring. Cache dependencies with
+  `cargo fetch --locked` first. Omit `--desktop` for CLI-only checks.
+- `python3 -I tests/integration/claude_control.py target/release/pulsebar target/release/pulsebar-desktop`
+  uses a C compiler and the macOS sandbox to check the Claude control protocol,
+  timeout and cancellation without a real login.
+- `python3 scripts/measure.py --seconds 60 hidden open cycled` measures
+  macOS process CPU, RSS and redraws. For fixed input intervals run
+  `python3 -I tests/benchmarks/tray_replay.py --ticks 30`. Run benchmarks
+  separately from builds and other tests.

@@ -1,6 +1,6 @@
 """Run CLI as separate processes against a throwaway, file-backed keyring crate."""
 
-import json, os, secrets, shutil, subprocess as sp, tempfile, sys
+import json, os, secrets, shutil, subprocess as sp, tempfile, sys, tomllib
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -27,15 +27,17 @@ def binary(root):
         targets.extend(["-p", "pulsebar-desktop"])
     for path in ["Cargo.lock", "Cargo.toml"]:
         shutil.copy(path, root / path)
-    for path in ["crates", "apps"]:
+    for path in ["crates", "apps", "vendor"]:
         shutil.copytree(path, root / path)
     mock = root / "mock"
     (mock / "src").mkdir(parents=True)
-    shutil.copy("scripts/fixtures/test_vault.rs", mock / "src/lib.rs")
+    shutil.copy(Path(__file__).with_name("fixtures") / "test_vault.rs", mock / "src/lib.rs")
+    packages = tomllib.loads((root / "Cargo.lock").read_text())["package"]
+    version, = [p["version"] for p in packages if p["name"] == "keyring"]
     (mock / "Cargo.toml").write_text(
-        """[package]
+        f"""[package]
 name="keyring"
-version="3.6.3"
+version="{version}"
 edition="2024"
 [features]
 apple-native=[]
@@ -43,8 +45,11 @@ windows-native=[]
 linux-native=[]
 """
     )
-    with (root / "Cargo.toml").open("a") as f:
-        f.write('\n[patch.crates-io]\nkeyring={path="mock"}\n')
+    manifest = root / "Cargo.toml"
+    table = "[patch.crates-io]"
+    text = manifest.read_text()
+    assert text.count(table) == 1
+    manifest.write_text(text.replace(table, table + '\nkeyring={path="mock"}'))
     env = dict(os.environ, CARGO_TARGET_DIR=str(root / "build"))
     tree = sp.check_output(
         ["cargo", "tree", "--offline", *targets, "-i", "keyring"],
@@ -75,10 +80,10 @@ with tempfile.TemporaryDirectory() as t, ThreadingHTTPServer(
     legacy.write_text(old)
     record = vault / "pulsebar.bound-token"
     cfg = root / "config.toml"
-    base = f'disabled=["sys-core","gpu-local","codex-subscription","claude-subscription","antigravity-subscription","antigravity-subscription-b"]\n[[sources]]\nname="Test"\nkind="new-api"\nurl="http://127.0.0.1:{server.server_port}/demo"\nkey_ref="token"\n'
+    base = f'disabled=["sys-core","gpu-local","codex-subscription","claude-subscription","antigravity-subscription","antigravity-subscription-b"]\n[appearance]\nlanguage="en"\n[[sources]]\nname="Test"\nkind="new-api"\nurl="http://127.0.0.1:{server.server_port}/demo"\nkey_ref="token"\n'
 
     def run(op, err="", ref="token", lock=False):
-        env = dict(os.environ, PULSEBAR_HOME=t, PULSEBAR_TEST_VAULT=str(vault))
+        env = dict(HOME=t, PULSEBAR_HOME=t, PULSEBAR_TEST_VAULT=str(vault), NO_PROXY="*", LANG="en_US.UTF-8")
         if lock:
             env["MOCK_LOCK"] = "1"
         args = ["status", "--json"] if op == "status" else ["secret", op, ref]
@@ -158,7 +163,8 @@ with tempfile.TemporaryDirectory() as t, ThreadingHTTPServer(
             "passed. URL, provider and header mismatches each rejected on check and status. No requests for checks or failures. Recovery succeeded.",
         )
     if "--desktop" in sys.argv:
-        from reference_review import matrix
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from credential_matrix import matrix
 
         matrix(cli, cfg, base, vault, fake, calls)
     server.shutdown()
