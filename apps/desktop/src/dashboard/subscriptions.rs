@@ -129,6 +129,30 @@ pub(super) fn issues(a: &App, keys: &[String]) -> Vec<Issue> {
     result.sort_by_key(|item| item.rank);
     result
 }
+fn hint(p: Ink, content: impl Into<El<'static>>, label: String) -> El<'static> {
+    tooltip(
+        content,
+        text(label)
+            .size(12)
+            .color(p.fg)
+            .wrapping(widget::text::Wrapping::Glyph),
+        tooltip::Position::Bottom,
+    )
+    .padding(6)
+    .gap(2)
+    .style(move |_| container::Style {
+        background: Some(p.pane.into()),
+        ..p.card(None)
+    })
+    .into()
+}
+fn named(p: Ink, id: &str, content: impl Into<El<'static>>, title: &str) -> El<'static> {
+    if title != name(id) {
+        hint(p, content, name(id))
+    } else {
+        content.into()
+    }
+}
 pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
     let list = issues(a, keys);
     if list.is_empty() {
@@ -137,7 +161,16 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
     let pages = list.len().div_ceil(3);
     let page = a.issue_page % pages;
     let mut line = widget::Row::new().align_y(Alignment::Center).spacing(3);
-    for item in list.iter().skip(page * 3).take(3) {
+    for (index, item) in list.iter().skip(page * 3).take(3).enumerate() {
+        let urgent = index == 0 && page == 0;
+        if index > 0 {
+            line = line.push(
+                container(Space::new(1, 24)).style(move |_| container::Style {
+                    background: Some(p.line.into()),
+                    ..Default::default()
+                }),
+            )
+        }
         let c = if item.rank < 2 && !p.light {
             rgb(0xffafa6)
         } else if item.rank < 2 {
@@ -145,8 +178,7 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         } else {
             p.amber
         };
-        let budget = if pages > 1 { 8 } else { 10 };
-        let title = account_label(a, &item.id, budget);
+        let title = account_label(a, &item.id);
         let period = item.key.rsplit(" · ").next().unwrap_or_default();
         let state = if pages > 1 && item.description == tr("Check access") {
             tr("Auth issue").into()
@@ -156,7 +188,7 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
             format!("{} {}", tr(period), item.description)
         };
         let content = widget::column![
-            strong(title)
+            text(title.clone())
                 .size(12)
                 .color(p.fg)
                 .wrapping(iced::widget::text::Wrapping::None),
@@ -166,7 +198,9 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
                 .color(c)
         ]
         .spacing(2);
-        line = line.push(
+        line = line.push(named(
+            p,
+            &item.id,
             button(content)
                 .padding([4, 4])
                 .width(Fill)
@@ -176,9 +210,10 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
                         alpha(
                             c,
                             match state {
-                                button::Status::Hovered => 0.12,
-                                button::Status::Pressed => 0.16,
-                                _ => 0.07,
+                                button::Status::Hovered => 0.11,
+                                button::Status::Pressed => 0.14,
+                                _ if urgent => 0.08,
+                                _ => 0.,
                             },
                         )
                         .into(),
@@ -186,15 +221,27 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
                     border: border::rounded(7),
                     ..Default::default()
                 }),
-        );
+            &title,
+        ));
     }
     if pages > 1 {
-        line = line.push(
-            button(text(format!("{}/{} ›", page + 1, pages)).size(12))
-                .padding(4)
-                .style(button::text)
-                .on_press(Msg::MoreIssues((page + 1) % pages)),
-        );
+        let last = page + 1 == pages;
+        line = line.push(hint(
+            p,
+            button(
+                row![
+                    text(format!("{}/{}", page + 1, pages))
+                        .color(p.link)
+                        .size(12),
+                    p.icon(if last { Icon::Back } else { Icon::Forward }, p.link, 14.)
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([11, 4])
+            .style(button::text)
+            .on_press(Msg::MoreIssues((page + 1) % pages)),
+            tr(if last { "First page" } else { "Next page" }).into(),
+        ));
     }
     Some(
         container(line)
@@ -223,9 +270,9 @@ fn compact(key: &str) -> String {
         format!("{} {}", trim(&group, 12), tr(duration))
     }
 }
-pub(super) fn pin_label(key: &str) -> String {
+pub(super) fn pin_label(a: &App, key: &str) -> String {
     if let Some((k, id)) = key.strip_prefix("@quota:").and_then(|s| s.split_once(':')) {
-        return format!("{} {}", short_name(&name(id), 10), tr(k));
+        return format!("{} {}", account_label(a, id), tr(k));
     }
     let slot = if source(key) == AGY { "A" } else { "B" };
     let name = key.split_once(':').map_or("", |(_, k)| k);
@@ -251,7 +298,7 @@ pub(super) fn duplicate_pin(a: &App, key: &str) -> bool {
             .iter()
             .any(|s| s == "@week:codex-subscription")
 }
-pub(super) fn title(key: &str, s: &Snapshot, graph: bool) -> String {
+pub(super) fn title(a: &App, key: &str, s: &Snapshot, graph: bool) -> String {
     if let Some((k, _)) = key.strip_prefix("@quota:").and_then(|s| s.split_once(':')) {
         let v = reading(s)
             .and_then(|r| {
@@ -260,7 +307,7 @@ pub(super) fn title(key: &str, s: &Snapshot, graph: bool) -> String {
                     .map(|(_, w)| pct(w.remaining_percent))
             })
             .unwrap_or_else(|| "—".into());
-        return format!("{} {v}", pin_label(key));
+        return format!("{} {v}", pin_label(a, key));
     }
     if matches!(source(key), AGY | AGY_B) {
         let value = reading(s)
@@ -270,7 +317,7 @@ pub(super) fn title(key: &str, s: &Snapshot, graph: bool) -> String {
                     .then(|| w.count_label().unwrap_or_else(|| pct(w.remaining_percent)))
             })
             .unwrap_or_else(|| "—".into());
-        return format!("{} {value}", pin_label(key));
+        return format!("{} {value}", pin_label(a, key));
     }
     let windows = reading(s);
     if source(key) == CODEX
@@ -353,16 +400,36 @@ fn model(s: &str) -> String {
         .trim_end_matches(" models")
         .replace(" and ", "/")
 }
-pub(super) fn account_label(a: &App, id: &str, budget: usize) -> String {
-    let full = name(id);
-    // Compare the actual compact labels. Re-trimming alias() here used to
-    // discard its collision suffix for names containing a middle dot.
-    let compact = |s: &str| short_name(&s.replace(" · ", " "), budget);
-    let label = compact(&full);
-    if !id.starts_with("plan/") {
-        return label;
+const NAME_UNITS: usize = 8;
+pub(super) fn account_label(a: &App, id: &str) -> String {
+    a.plan_labels
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| short_name(&name(id), NAME_UNITS))
+}
+// Resolve once per source change, outside sampling and drawing. Even a user
+// name identical to a generated abbreviation must keep a unique target.
+pub(crate) fn plan_labels(config: &Config) -> BTreeMap<String, String> {
+    let mut result = BTreeMap::new();
+    let mut used = [CODEX, CLAUDE, AGY, AGY_B]
+        .map(name)
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    for source in &config.sources {
+        let mut label = compact_plan(&config.sources, &source.name);
+        let mut n = 1;
+        while !used.insert(label.clone()) {
+            label = format!("#{n} {}", short_name(&source.name, 4));
+            n += 1;
+        }
+        result.insert(format!("plan/{}", source.name), label);
     }
-    let sources = &a.config.sources;
+    result
+}
+fn compact_plan(sources: &[Source], full: &str) -> String {
+    let budget = NAME_UNITS;
+    let compact = |s: &str| short_name(&s.replace(" · ", " "), budget);
+    let label = compact(full);
     let mut collisions = sources
         .iter()
         .filter(|s| s.name != full && compact(&s.name) == label);
@@ -398,7 +465,7 @@ pub(super) fn account_label(a: &App, id: &str, budget: usize) -> String {
             return format!(
                 "#{} {}",
                 index + 1,
-                short_name(&full, budget.saturating_sub(4))
+                short_name(full, budget.saturating_sub(4))
             );
         }
     }
@@ -406,7 +473,7 @@ pub(super) fn account_label(a: &App, id: &str, budget: usize) -> String {
 }
 fn row_name(a: &App, id: &str) -> String {
     if id.starts_with("plan/") {
-        account_label(a, id, 10)
+        account_label(a, id)
     } else {
         name(id)
     }
@@ -430,7 +497,12 @@ pub(super) fn symbol(a: &App, p: Ink, id: &str) -> El<'static> {
         };
         return container(
             strong(letter)
-                .size(if letter.len() == 2 { 10 } else { 12 })
+                .size(match letter {
+                    "MM" => 9,
+                    _ if letter.len() == 2 => 10,
+                    _ => 12,
+                })
+                .wrapping(widget::text::Wrapping::None)
                 .color(color),
         )
         .center_x(18)
@@ -443,7 +515,11 @@ pub(super) fn symbol(a: &App, p: Ink, id: &str) -> El<'static> {
         .into();
     }
     match id {
-        CODEX => p.icon(Icon::Terminal(p.pane), p.fg, 18.),
+        CODEX => p.icon(
+            Icon::Terminal(p.pane),
+            if p.light { p.fg } else { alpha(p.fg, 0.83) },
+            18.,
+        ),
         CLAUDE => p.icon(Icon::Ray, p.orange, 18.),
         _ => p.icon(Icon::Orbit, p.cyan, 18.),
     }
@@ -488,6 +564,24 @@ fn info(w: &Window, include_counts: bool) -> String {
     );
     format!("{used}  ·  {reset}")
 }
+pub(super) fn targets(a: &App, keys: &[String]) -> Vec<(String, String)> {
+    let mut cells = Vec::new();
+    for id in keys {
+        if let Some(r) = a
+            .data
+            .get(id)
+            .and_then(reading)
+            .filter(|r| r.available && r.error.is_none())
+        {
+            for g in groups(id, &r) {
+                for (key, _) in g.slots.into_iter().flatten().chain(g.other) {
+                    cells.push((id.clone(), key.to_owned()))
+                }
+            }
+        }
+    }
+    cells
+}
 fn cell(
     a: &App,
     p: Ink,
@@ -498,7 +592,8 @@ fn cell(
     clock: i64,
 ) -> El<'static> {
     let target = (id.to_owned(), key.to_owned());
-    let active = a.quota_hover.as_ref() == Some(&target);
+    let focused = a.quota_focus.as_ref() == Some(&target);
+    let active = focused || (a.quota_focus.is_none() && a.quota_hover.as_ref() == Some(&target));
     let body = container(cell_value(p, r, w, clock))
         .width(Fill)
         .center_y(25)
@@ -514,6 +609,14 @@ fn cell(
                 container::Style::default()
             }
         });
+    let body = if focused {
+        body.id(container::Id::new("quota-focus"))
+    } else {
+        body
+    };
+    if w.is_none() {
+        return body.into();
+    }
     widget::mouse_area(body)
         .on_enter(Msg::QuotaHover(target.clone(), true))
         .on_exit(Msg::QuotaHover(target, false))
@@ -571,7 +674,7 @@ fn label_width(a: &App) -> f32 {
     }
 }
 pub(super) fn table_height(a: &App, keys: &[String]) -> f32 {
-    let mut height = 39.;
+    let mut height = quota_navigation::HEADER + 7.;
     for id in keys {
         height += 29.;
         if id == CODEX && a.config.codex_reset_forecast {
@@ -620,34 +723,41 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
         header = header.push(text(tr("Weekly")).width(Fill).size(12).center());
     }
     let header = header.align_y(Alignment::Center);
-    let mut body = widget::column![
+    let heading = container(widget::column![
         container(header)
             .padding([0, 6])
-            .center_y(31)
-            .style(move |_| container::Style {
-                text_color: Some(p.sub),
-                ..Default::default()
-            }),
+            .center_y(quota_navigation::HEADER - 1.),
         divider(p)
-    ];
+    ])
+    .style(move |_| container::Style {
+        background: Some(p.pane.into()),
+        border: border::rounded(5),
+        text_color: Some(p.sub),
+        ..Default::default()
+    });
+    let mut body = widget::column![Space::with_height(quota_navigation::HEADER)];
     for id in keys {
         let mut section = Column::new();
-        let title = row![symbol(a, p, id), strong(row_name(a, id)).size(13)]
+        let short = row_name(a, id);
+        let title = || {
+            row![
+                symbol(a, p, id),
+                named(p, id, text(short.clone()).size(13), &short)
+            ]
             .spacing(7)
-            .align_y(Alignment::Center);
+            .align_y(Alignment::Center)
+        };
         let r = a.data.get(id).and_then(reading);
         if let Some(r) = r.as_ref().filter(|r| r.available && r.error.is_none()) {
             let groups = groups(id, r);
             if matches!(id.as_str(), AGY | AGY_B) {
-                section = section.push(container(title).center_y(29))
+                section = section.push(container(title()).center_y(29))
             }
             for (i, g) in groups.iter().enumerate() {
                 let main = g.name.is_empty();
                 if main || g.slots.iter().any(Option::is_some) {
                     let label = if main {
-                        row![symbol(a, p, id), strong(row_name(a, id)).size(13)]
-                            .spacing(7)
-                            .align_y(Alignment::Center)
+                        title()
                     } else {
                         row![
                             p.icon(
@@ -699,11 +809,20 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                     section = section.push(
                         container(
                             row![
-                                Space::with_width(if id.starts_with("plan/") { 25 } else { 0 }),
-                                text(short_name(tr(&compact(k)), 17))
-                                    .color(p.sub)
-                                    .size(12)
-                                    .width(Fill),
+                                p.icon(Icon::Last, alpha(p.sub, 0.7), 17.),
+                                Space::with_width(8),
+                                text(if id.starts_with("plan/") {
+                                    format!(
+                                        "{} · {}",
+                                        row_name(a, id),
+                                        short_name(tr(&compact(k)), 9)
+                                    )
+                                } else {
+                                    short_name(tr(&compact(k)), 17)
+                                })
+                                .color(p.sub)
+                                .size(12)
+                                .width(Fill),
                                 cell(a, p, id, k, r, Some(w), clock)
                             ]
                             .align_y(Alignment::Center),
@@ -716,11 +835,12 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
             let message = r.as_ref().map_or(tr("Checking limits…"), |r| {
                 r.error.as_deref().map_or(tr("No limits reported"), issue)
             });
-            section = section.push(container(title).center_y(29)).push(
+            section = section.push(container(title()).center_y(29)).push(
                 container(text(tr(message)).size(12).color(p.sub))
                     .padding(iced::Padding::default().bottom(6)),
             );
         }
+        let focused = a.quota_focus.as_ref().is_some_and(|(key, _)| key == id);
         body = body.push(
             button(container(section).padding([0, 6]))
                 .width(Fill)
@@ -730,7 +850,11 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
                     text_color: p.fg,
                     background: (state == button::Status::Pressed)
                         .then(|| alpha(p.cyan, 0.09).into()),
-                    border: border::rounded(8),
+                    border: if focused {
+                        border::rounded(8).color(alpha(p.cyan, 0.5)).width(1)
+                    } else {
+                        border::rounded(8)
+                    },
                     ..Default::default()
                 }),
         );
@@ -738,15 +862,18 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
             body = body.push(forecast::row(a, p, clock));
         }
     }
-    container(body)
-        .padding(iced::Padding {
-            left: 6.,
-            right: 6.,
-            bottom: 7.,
-            top: 0.,
-        })
-        .style(move |_| p.card(None))
-        .into()
+    container(El::new(quota_navigation::Table([
+        body.into(),
+        heading.into(),
+    ])))
+    .padding(iced::Padding {
+        left: 6.,
+        right: 6.,
+        bottom: 7.,
+        top: 0.,
+    })
+    .style(move |_| p.card(None))
+    .into()
 }
 pub(super) fn next(a: &App, keys: &[String]) -> Option<(i64, String)> {
     let clock = now();
@@ -771,7 +898,7 @@ pub(super) fn next(a: &App, keys: &[String]) -> Option<(i64, String)> {
                         compact(label)
                     )
                 } else if id.starts_with("plan/") {
-                    format!("{} {}", account_label(a, id, 8), tr(label))
+                    format!("{} {}", account_label(a, id), tr(label))
                 } else {
                     format!("{} · {}", name(id), tr(label))
                 };
@@ -785,7 +912,7 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
     if !keys.iter().any(|k| matches_id(k)) {
         return None;
     }
-    if let Some((id, key)) = &a.quota_hover
+    if let Some((id, key)) = a.quota_focus.as_ref().or(a.quota_hover.as_ref())
         && keys.contains(id)
         && let Some(r) = a
             .data
@@ -799,9 +926,9 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
             _ => r.additional.get(key),
         };
         let label = if matches!(id.as_str(), AGY | AGY_B) {
-            pin_label(&pin_key(id, key)?)
+            pin_label(a, &pin_key(id, key)?)
         } else if id.starts_with("plan/") {
-            format!("{} {}", account_label(a, id, 10), tr(key))
+            format!("{} {}", account_label(a, id), tr(key))
         } else {
             format!("{} · {}", name(id), tr(key))
         };
@@ -810,15 +937,14 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
             Some(w) if !current(&r, w, now()) => (tr("Expired · Refresh").to_owned(), None),
             Some(w) => (
                 usage(w, false),
-                Some(w.resets_at.map_or_else(|| tr("Not reported").into(), local)),
+                Some(
+                    w.resets_at
+                        .map_or_else(|| tr("Not reported").into(), local_minute),
+                ),
             ),
         };
         let left = widget::column![
-            strong(short_name(
-                &label,
-                if a.panel_limit.width < 340. { 18 } else { 20 }
-            ))
-            .size(12),
+            strong(short_name(&label, 22)).size(12),
             text(used).color(p.sub).size(12)
         ]
         .width(Fill);
@@ -869,14 +995,10 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         local_minute(t)
     };
     let line = row![
-        p.icon(Icon::Clock, p.sub, 15.),
-        text(tr("Next reset")).size(12).color(p.sub),
-        strong(short_name(
-            &label,
-            if a.panel_limit.width < 340. { 15 } else { 19 }
-        ))
-        .size(12)
-        .center()
+        widget::column![
+            strong(short_name(&label, 22)).size(12),
+            text(tr("Earliest reset")).size(12).color(p.sub)
+        ]
         .width(Fill),
         text(time).size(12)
     ]
@@ -891,7 +1013,13 @@ pub(super) fn height(a: &App, id: &str) -> f32 {
     }
     let extra = if id == CODEX { forecast::height(a) } else { 0. };
     let Some(r) = a.data.get(id).and_then(reading).filter(|r| r.available) else {
-        return 248. + extra;
+        // Plan errors can include a full account name and an edit action.
+        return match id {
+            CODEX => 190. + extra,
+            CLAUDE => 232.,
+            _ if id.starts_with("plan/") => 248.,
+            _ => 198.,
+        };
     };
     let h = groups(id, &r)
         .iter()
@@ -906,7 +1034,12 @@ pub(super) fn height(a: &App, id: &str) -> f32 {
             0.
         }
     });
-    (h + 142. + extra + title).min(480.)
+    let omitted_title = if !matches!(id, AGY | AGY_B) && row_name(a, id) == name(id) {
+        24.
+    } else {
+        0.
+    };
+    (h + 142. + extra + title - omitted_title).min(480.)
 }
 pub(super) fn pin_key(id: &str, key: &str) -> Option<String> {
     match id {
@@ -915,6 +1048,20 @@ pub(super) fn pin_key(id: &str, key: &str) -> Option<String> {
         AGY_B => Some(format!("@agy-b:{key}")),
         _ if key == "5h" => Some(id.into()),
         _ if key == "7d" => Some(format!("@week:{id}")),
+        _ => None,
+    }
+}
+fn login_help(id: &str, code: &str) -> Option<&'static str> {
+    if !matches!(
+        code,
+        "login_required" | "auth_unavailable" | "cli_auth" | "no_subscription" | "unsupported_auth"
+    ) {
+        return None;
+    }
+    match id {
+        CODEX => Some("Run codex login, then refresh."),
+        AGY_B => Some("Sign in to agy with profile B, then refresh."),
+        AGY => Some("Sign in to agy, then refresh."),
         _ => None,
     }
 }
@@ -942,10 +1089,58 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             .spacing(7),
         );
     }
+    let expired = reading.as_ref().is_some_and(|r| {
+        r.error.as_deref() == Some("expired")
+            || r.error.is_none() && r.windows().any(|(_, w)| !current(r, w, now()))
+    });
     if let Some(r) = reading {
         if let Some(code) = r.error.as_deref() {
-            body = body.push(wrap(p, text(tr(issue(code))).size(13).color(p.sub)));
-            if code == "token_login" || code.starts_with("control_") {
+            let guidance = login_help(id, code).unwrap_or_else(|| issue(code));
+            body = body.push(wrap(p, text(tr(guidance)).size(13).color(p.fg)));
+            if let Some(display) = id.strip_prefix("plan/")
+                && a.config
+                    .sources
+                    .iter()
+                    .any(|s| s.name == display && pulsebar_plugins_ai::accounts::supported(s))
+                && matches!(
+                    code,
+                    "plan_auth"
+                        | "cli_auth"
+                        | "invalid_profile_name"
+                        | "duplicate_cli"
+                        | "cli_failed"
+                )
+            {
+                let compatible = a
+                    .editor
+                    .as_ref()
+                    .is_none_or(|d| d.before.as_ref().is_some_and(|s| s.name == display));
+                if compatible {
+                    body = body.push(accounts::chip(
+                        p,
+                        tr("Check account settings"),
+                        Some(Msg::Account(account::Event::Edit(Some(display.to_owned())))),
+                        true,
+                    ));
+                } else {
+                    body = body.push(
+                        text(tr("Finish your draft in General first."))
+                            .size(12)
+                            .color(p.sub),
+                    )
+                }
+            } else if id == CLAUDE
+                && (code == "token_login"
+                    || code.starts_with("control_")
+                    || matches!(
+                        code,
+                        "login_required"
+                            | "auth_unavailable"
+                            | "cli_auth"
+                            | "alternate_provider"
+                            | "unsupported_auth"
+                    ))
+            {
                 body = body.push(
                     text(tr(
                         "Check /usage in Claude Code or choose a signed-in profile.",
@@ -971,18 +1166,23 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                 } else {
                     model(g.name)
                 };
-                let mut card = widget::column![
-                    row![
-                        symbol(a, p, id),
-                        strong(title)
-                            .wrapping(widget::text::Wrapping::Glyph)
-                            .size(14)
-                            .width(Fill),
-                        text(tr("Remaining")).size(12).color(p.sub)
+                let repeat = g.name.is_empty() && row_name(a, id) == title;
+                let mut card = if repeat {
+                    Column::new()
+                } else {
+                    widget::column![
+                        row![
+                            symbol(a, p, id),
+                            strong(title)
+                                .wrapping(widget::text::Wrapping::Glyph)
+                                .size(14)
+                                .width(Fill),
+                            text(tr("Remaining")).size(12).color(p.sub)
+                        ]
+                        .spacing(7)
+                        .align_y(Alignment::Center)
                     ]
-                    .spacing(7)
-                    .align_y(Alignment::Center)
-                ];
+                };
                 let mut windows: Vec<_> = g.slots.into_iter().flatten().chain(g.other).collect();
                 windows.sort_by_key(|(k, _)| Some(*k) != focus);
                 for (i, (key, w)) in windows.into_iter().enumerate() {
@@ -996,10 +1196,18 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                         other => tr(other),
                     };
                     let mut line = row![
-                        text(label.to_owned())
-                            .size(13)
-                            .color(if focus == Some(key) { p.link } else { p.fg })
-                            .width(68)
+                        text(if repeat {
+                            match key {
+                                "7d" => tr("Weekly left").into(),
+                                "5h" => tr("5h left").into(),
+                                _ => msg("{} left", &[label]),
+                            }
+                        } else {
+                            label.to_owned()
+                        })
+                        .size(13)
+                        .color(if focus == Some(key) { p.link } else { p.fg })
+                        .width(if repeat { 76 } else { 68 })
                     ]
                     .align_y(Alignment::Center)
                     .spacing(5);
@@ -1100,20 +1308,19 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
     } else {
         body = body.push(wrap(p, text(tr("Checking limits…")).color(p.sub).size(13)))
     }
-    if id == CODEX {
-        body = body.push(forecast::detail(a, p));
-    }
+
     let busy = a.checking.contains(id) || !a.data.contains_key(id);
     let waiting = a.connection.waiting(id);
+
     let mut actions = row![accounts::chip(
         p,
         if busy {
             tr("Checking…")
         } else {
-            tr("Refresh")
+            tr("Refresh source")
         },
         (!busy && waiting.is_none()).then(|| Msg::Action(id.into(), String::new())),
-        false
+        expired && !busy && waiting.is_none()
     )]
     .align_y(Alignment::Center)
     .spacing(6);
@@ -1135,7 +1342,11 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
             .color(p.sub),
         )
     }
-    body.push(actions).into()
+    body = body.push(actions);
+    if id == CODEX {
+        body = body.push(forecast::detail(a, p))
+    }
+    body.into()
 }
 #[test]
 fn tiny_and_empty() {
@@ -1181,6 +1392,52 @@ mod layout_tests {
         );
     }
     #[test]
+    fn recovery_is_scoped_to_login_failures() {
+        assert!(
+            login_help(CODEX, "login_required")
+                .unwrap()
+                .contains("codex login")
+        );
+        assert!(
+            login_help(AGY_B, "auth_unavailable")
+                .unwrap()
+                .contains("profile B")
+        );
+        for id in [CODEX, AGY, AGY_B, CLAUDE, "plan/Team"] {
+            assert_eq!(login_help(id, "rate_limited"), None);
+        }
+        assert_eq!(login_help("plan/Team", "cli_auth"), None);
+    }
+    #[test]
+    fn keyboard_uses_rendered_periods_and_restores_context() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        add(&mut a, CODEX, &[("7d", 32., None)]);
+        add(&mut a, "plan/team", &[("5h", 33., None), ("MCP", 5., None)]);
+        assert_eq!(
+            targets(&a, &visible(&a)),
+            [
+                (CODEX.into(), "7d".into()),
+                ("plan/team".into(), "5h".into()),
+                ("plan/team".into(), "MCP".into())
+            ]
+        );
+        let _ = handle(&mut a, Msg::Account(account::Event::Next(false)));
+        assert_eq!(a.quota_focus.as_ref().unwrap().1, "7d");
+        let _ = handle(&mut a, Msg::Navigate(true));
+        let _ = handle(&mut a, Msg::MoreIssues(1));
+        let _ = handle(&mut a, Msg::Scrolled(128.));
+        let _ = handle(&mut a, Msg::EnterQuota);
+        assert_eq!(a.detail.as_deref(), Some("plan/team"));
+        assert_eq!(a.focus_window.as_deref(), Some("MCP"));
+        let _ = handle(&mut a, Msg::Account(account::Event::Cancel));
+        assert!(!a.in_section());
+        assert_eq!(a.issue_page, 1);
+        assert_eq!(a.home_scroll.y, 128.);
+        assert_eq!(a.quota_focus.as_ref().unwrap().1, "MCP");
+        a.home();
+        assert!(a.quota_focus.is_none() && a.home_scroll.y == 0. && a.issue_page == 0);
+    }
+    #[test]
     fn codex_pins_follow_observed_windows_without_rewriting_settings() {
         let (mut a, _) = boot(std::time::Instant::now());
         a.config.tray = vec![CODEX.into()];
@@ -1220,11 +1477,11 @@ mod layout_tests {
                 });
                 add(&mut a, id, &[("5h", 100., None)]);
             }
-            for budget in [8, 10] {
-                assert_ne!(
-                    account_label(&a, &ids[0], budget),
-                    account_label(&a, &ids[1], budget)
-                );
+            a.plan_labels = plan_labels(&a.config);
+            assert_ne!(account_label(&a, &ids[0]), account_label(&a, &ids[1]));
+            for id in &ids {
+                let short = row_name(&a, id);
+                assert!(pin_label(&a, &pin_key(id, "5h").unwrap()).starts_with(&short));
             }
             let list = issues(&a, &ids);
             assert_eq!(list.len(), names.len());
@@ -1301,7 +1558,7 @@ mod layout_tests {
         assert_eq!(visible(&a), [CPU, GPU, MEM, NET, DISK, CODEX, CLAUDE, AGY]);
         for width in [320., 352., 360.] {
             a.panel_limit.width = width;
-            assert_eq!(overview::height(&a), 480.);
+            assert_eq!(overview::height(&a), 474.);
         }
         assert_eq!(next(&a, &visible(&a)), Some((t, "Codex · 5h".into())));
         a.config.panel_order = [CLAUDE, NET, CODEX, MEM, AGY, CPU, GPU, DISK]

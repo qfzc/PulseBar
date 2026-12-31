@@ -58,7 +58,13 @@ enum Msg {
     Graphs,
     SettingsTab(u8),
     QuotaHover((String, String), bool),
-    Refreshed(u64),
+    Back,
+    Navigate(bool),
+    EnterQuota,
+    Scrolled(f32),
+    ScrollApplied,
+    RevealQuota(f32),
+    UndoPin,
     Scroll(f32),
     CheckFocus(window::Id, u64),
     Focus(window::Id, bool),
@@ -101,12 +107,17 @@ struct App {
     glass: bool,
     focused: bool,
     focus_epoch: u64,
-    refresh: u64,
+    quota_focus: Option<(String, String)>,
+    home_scroll: scrollable::AbsoluteOffset,
+    home_snap: Option<f32>,
+    undo_pin: Option<(String, usize)>,
+    refresh_failed: std::collections::BTreeSet<String>,
     connection: connection::State,
     forecast: forecast::State,
     checking: std::collections::BTreeSet<String>,
     memory: Vec<f32>,
     issue_page: usize,
+    plan_labels: BTreeMap<String, String>,
     focus_window: Option<String>,
     quota_hover: Option<(String, String)>,
     panel_limit: Size,
@@ -405,6 +416,19 @@ fn subscription() -> Subscription<Msg> {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             }) => Some(Msg::Account(account::Event::Cancel)),
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(k),
+                modifiers,
+                ..
+            }) if modifiers.is_empty() => {
+                use keyboard::key::Named::*;
+                match k {
+                    ArrowLeft | ArrowUp => Some(Msg::Navigate(true)),
+                    ArrowRight | ArrowDown => Some(Msg::Navigate(false)),
+                    Enter => Some(Msg::EnterQuota),
+                    _ => None,
+                }
+            }
             Event::Window(window::Event::RedrawRequested(_)) => {
                 if diagnostics() {
                     probe::mark("redraw");
@@ -462,12 +486,17 @@ fn boot(now: std::time::Instant) -> (App, Task<Msg>) {
             glass: false,
             focused: false,
             focus_epoch: 0,
-            refresh: 0,
+            quota_focus: None,
+            home_scroll: Default::default(),
+            home_snap: None,
+            undo_pin: None,
+            refresh_failed: Default::default(),
             connection: Default::default(),
             forecast: Default::default(),
             checking: Default::default(),
             memory: Vec::new(),
             issue_page: 0,
+            plan_labels: Default::default(),
             focus_window: None,
             quota_hover: None,
             panel_limit: position::DEFAULT,
@@ -747,6 +776,13 @@ fn update(a: &mut App, m: Msg) -> Task<Msg> {
     let old = deadline(a);
     let configured = matches!(m, Msg::Loaded(..) | Msg::Preferences(_));
     let mut task = handle(a, m);
+    if configured
+        && a.quota_focus
+            .as_ref()
+            .is_some_and(|(id, _)| !a.data.contains_key(id) || a.config.panel_hidden.contains(id))
+    {
+        a.quota_focus = None;
+    }
     if configured {
         task = Task::batch([task, forecast::configure(a)]);
     }
@@ -767,21 +803,26 @@ fn update(a: &mut App, m: Msg) -> Task<Msg> {
     task
 }
 fn request_refresh(a: &mut App, id: &str) {
+    let subscription = dashboard::is_subscription(id);
+    if a.checking.contains(id)
+        || (subscription && (!a.data.contains_key(id) || a.connection.waiting(id).is_some()))
+    {
+        return;
+    }
+    if a.senders
+        .get(id)
+        .is_none_or(|s| s.try_send(String::new()).is_err())
+    {
+        a.refresh_failed.insert(id.into());
+        return;
+    }
+    a.refresh_failed.remove(id);
+    a.checking.insert(id.into());
     if matches!(id, "sys-core" | "gpu-local") {
         a.last_hardware_write = None;
     }
     if id == pulsebar_plugins_ai::subscriptions::CODEX {
         a.forecast.refresh();
-    }
-    let subscription = dashboard::is_subscription(id);
-    if subscription && (!a.data.contains_key(id) || a.checking.contains(id)) {
-        return;
-    }
-    if let Some(s) = a.senders.get(id)
-        && s.try_send(String::new()).is_ok()
-        && subscription
-    {
-        a.checking.insert(id.into());
     }
 }
 impl App {
@@ -793,6 +834,9 @@ impl App {
         self.detail = None;
         self.quota_hover = None;
         self.issue_page = 0;
+        self.home_scroll = Default::default();
+        self.home_snap = None;
+        self.quota_focus = None;
         self.focus_window = None;
         self.connection.suspend();
         self.editing = false;
@@ -817,10 +861,56 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
         a.quota_hover = None;
     }
     match m {
+        Msg::Account(account::Event::Next(back)) | Msg::Navigate(back) if !a.in_section() => {
+            return dashboard::quota_navigation::advance(a, back);
+        }
+        Msg::Navigate(_) => {}
+        Msg::EnterQuota => {
+            if !a.in_section()
+                && let Some((id, key)) = a.quota_focus.clone()
+            {
+                return handle(a, Msg::QuotaFocus(id, key));
+            }
+        }
+        // Iced widget operations alone do not invalidate a subscription-only panel.
+        Msg::ScrollApplied => {}
+        Msg::Scrolled(y) => {
+            if !a.in_section() {
+                a.home_scroll.y = y;
+                a.home_snap = None;
+                a.quota_hover = None;
+            }
+        }
+        Msg::RevealQuota(y) => {
+            if !a.in_section() {
+                a.home_scroll.y = y;
+                a.home_snap = None;
+                return scrollable::scroll_to(
+                    scrollable::Id::new("dashboard"),
+                    scrollable::AbsoluteOffset { x: 0., y },
+                )
+                .chain(Task::done(Msg::ScrollApplied));
+            }
+        }
+        Msg::Back => {
+            if a.detail.is_some() {
+                a.detail = None;
+                a.focus_window = None;
+                a.quota_hover = None;
+                a.connection.suspend();
+                return handle(
+                    a,
+                    a.home_snap
+                        .map_or(Msg::RevealQuota(a.home_scroll.y), Msg::Scroll),
+                );
+            }
+            return handle(a, Msg::Menu("show".into()));
+        }
         Msg::QuotaHover(key, inside) => {
             probe::mark("hover");
             // Crossing columns can dispatch the new enter before the old exit.
-            if inside && !a.settings && a.detail.is_none() {
+            if inside && !a.in_section() {
+                a.quota_focus = None;
                 a.quota_hover = Some(key)
             } else if a.quota_hover.as_ref() == Some(&key) {
                 a.quota_hover = None
@@ -845,9 +935,12 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
         #[cfg(target_os = "macos")]
         Msg::ProbeTheme(light) => appearance::probe(light),
         Msg::Account(account::Event::Cancel)
-            if a.detail.as_ref().is_some_and(|id| a.connection.editing(id)) =>
+            if !a.editing && a.detail.as_ref().is_some_and(|id| a.connection.editing(id)) =>
         {
             a.connection.close();
+        }
+        Msg::Account(account::Event::Cancel) if !a.editing && a.in_section() => {
+            return handle(a, Msg::Back);
         }
         Msg::Account(e) => return account::event(a, e),
         Msg::MoreIssues(page) => a.issue_page = page,
@@ -881,17 +974,16 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             }
         }
         Msg::Graphs => a.save_error = Config::edit(|c| c.tray_graphs ^= true).is_err(),
-        Msg::Refreshed(seq) => {
-            if a.refresh == seq {
-                a.refresh += 1;
-            }
-        }
         Msg::Scroll(y) => {
+            if !a.in_section() {
+                a.home_snap = Some(y);
+            }
             probe::mark("scroll");
             return scrollable::snap_to(
                 scrollable::Id::new("dashboard"),
                 scrollable::RelativeOffset { x: 0., y },
-            );
+            )
+            .chain(Task::done(Msg::ScrollApplied));
         }
         #[cfg(windows)]
         Msg::Positioned => {}
@@ -1198,6 +1290,10 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             {
                 t.translate();
             }
+            if a.config.sources != c.sources {
+                a.undo_pin = None;
+                a.plan_labels = dashboard::plan_labels(&c);
+            }
             a.config = c;
             a.data.retain(|id, _| {
                 a.senders
@@ -1214,7 +1310,8 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 a.stamps[0].clear();
                 a.memory.clear();
             }
-            a.checking.retain(|id| s.contains_key(id));
+            a.checking.retain(|id| a.data.contains_key(id));
+            a.refresh_failed.retain(|id| a.data.contains_key(id));
             a.connection
                 .deadlines
                 .retain(|key, _| a.data.contains_key(key));
@@ -1286,7 +1383,27 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             .is_err()
         }
         Msg::Tray(id) => {
-            a.save_error = Config::edit(move |c| toggle_summary(&mut c.tray, id)).is_err();
+            let mut removed = None;
+            a.save_error = Config::edit(|c| {
+                removed = c
+                    .tray
+                    .iter()
+                    .position(|k| k == &id)
+                    .map(|i| (id.clone(), i));
+                toggle_summary(&mut c.tray, id)
+            })
+            .is_err();
+            if !a.save_error {
+                a.undo_pin = removed;
+            }
+        }
+        Msg::UndoPin => {
+            if let Some((key, index)) = a.undo_pin.clone() {
+                a.save_error = Config::edit(|c| restore_pin(&mut c.tray, key, index)).is_err();
+                if !a.save_error {
+                    a.undo_pin = None;
+                }
+            }
         }
         Msg::Adjust(key, delta) => {
             a.save_error = Config::edit(move |c| {
@@ -1338,14 +1455,6 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 for id in a.senders.keys().cloned().collect::<Vec<_>>() {
                     request_refresh(a, &id)
                 }
-                if a.id.is_some() {
-                    a.refresh = (a.refresh | 1).wrapping_add(2);
-                    let seq = a.refresh;
-                    return Task::perform(
-                        async { tokio::time::sleep(std::time::Duration::from_millis(900)).await },
-                        move |_| Msg::Refreshed(seq),
-                    );
-                }
             }
             "settings" | "show" => {
                 a.home();
@@ -1373,10 +1482,16 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
         },
         Msg::Data(s, fresh) => {
             a.checking.remove(&s.id);
-            if s.id == pulsebar_plugins_ai::subscriptions::CODEX
-                && a.quota_hover.as_ref().is_some_and(|(id, _)| id == &s.id)
-            {
-                a.quota_hover = None;
+            a.refresh_failed.remove(&s.id);
+            for target in [&mut a.quota_focus, &mut a.quota_hover] {
+                if let Some((id, key)) = target
+                    && id == &s.id
+                    && !pulsebar_plugins_ai::subscriptions::reading(&s).is_some_and(|r| {
+                        r.available && r.error.is_none() && r.windows().any(|(k, _)| k == key)
+                    })
+                {
+                    *target = None;
+                }
             }
             if dashboard::is_subscription(s.id.as_str()) {
                 a.connection.observe(&s);
@@ -1609,6 +1724,11 @@ fn refresh_summary(a: &mut App) {
     a.last_display = display;
 }
 
+fn restore_pin(ids: &mut Vec<String>, key: String, index: usize) {
+    if !ids.contains(&key) {
+        ids.insert(index.min(ids.len()), key)
+    }
+}
 fn toggle_summary(ids: &mut Vec<String>, id: String) {
     if ids.contains(&id) {
         ids.retain(|item| item != &id)
@@ -1792,4 +1912,105 @@ fn language_switch_keeps_live_state() {
         );
         assert_eq!(rx.try_recv(), Err(mpsc::error::TryRecvError::Empty));
     }
+}
+
+#[test]
+fn refresh_scope_backoff_and_delivery() {
+    use pulsebar_plugins_ai::subscriptions::{CLAUDE, CODEX};
+    let (mut a, _) = boot(std::time::Instant::now());
+    let (tx, mut cli) = mpsc::channel(1);
+    let (other, mut rest) = mpsc::channel(1);
+    a.senders.insert(CODEX.into(), tx);
+    a.senders.insert(CLAUDE.into(), other);
+    request_refresh(&mut a, CODEX);
+    assert!(cli.try_recv().is_err());
+    for id in [CODEX, CLAUDE] {
+        a.data.insert(
+            id.into(),
+            Snapshot {
+                id: id.into(),
+                name: id.into(),
+                summary: String::new(),
+                cards: vec![],
+            },
+        );
+    }
+    let _ = handle(&mut a, Msg::Detail(Some(CODEX.into())));
+    for _ in 0..3 {
+        let _ = handle(&mut a, Msg::Action(CODEX.into(), String::new()));
+    }
+    assert_eq!(cli.try_recv().unwrap(), "");
+    assert!(rest.try_recv().is_err());
+    request_refresh(&mut a, CODEX);
+    assert!(cli.try_recv().is_err());
+    let mut response = a.data[CODEX].clone();
+    let due = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 60_000;
+    response.cards = vec![
+        warning("Availability", "rate_limited"),
+        metric("Refresh at", due, "unix-ms"),
+    ];
+    let _ = handle(&mut a, Msg::Data(response, true));
+    assert!(!a.checking.contains(CODEX));
+    let _ = handle(&mut a, Msg::Back);
+    let _ = handle(&mut a, Msg::Menu("refresh".into()));
+    assert!(cli.try_recv().is_err());
+    assert_eq!(rest.try_recv().unwrap(), "");
+    a.connection.deadlines.clear();
+    a.senders[CODEX].try_send("busy".into()).unwrap();
+    request_refresh(&mut a, CODEX);
+    assert!(a.refresh_failed.contains(CODEX) && !a.checking.contains(CODEX));
+    assert_eq!(cli.try_recv().unwrap(), "busy");
+    request_refresh(&mut a, CODEX);
+    assert!(!a.refresh_failed.contains(CODEX) && a.checking.contains(CODEX));
+}
+
+#[test]
+fn restore_pin_is_bounded_and_idempotent() {
+    let mut ids = vec!["cpu".into(), "gpu".into()];
+    restore_pin(&mut ids, "net".into(), 1);
+    restore_pin(&mut ids, "net".into(), 1);
+    restore_pin(&mut ids, "disk".into(), 20);
+    assert_eq!(ids, ["cpu", "net", "gpu", "disk"]);
+}
+
+#[test]
+fn undo_only_consumed_after_persistence() {
+    // Config::edit reads the process environment. Never change it in the test runner.
+    if std::env::var_os("PULSEBAR_UNDO_FIXTURE").is_none() {
+        let folder = std::env::temp_dir().join(format!("pulsebar-undo-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "undo_only_consumed_after_persistence"])
+            .env("PULSEBAR_UNDO_FIXTURE", "1")
+            .env("PULSEBAR_HOME", &folder)
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        assert!(result.success());
+        return;
+    }
+    let file = root().join("config.toml");
+    assert!(!file.exists());
+    let (mut a, _) = boot(std::time::Instant::now());
+    let remove = Msg::Tray("gpu-local".into());
+    let _ = handle(&mut a, remove.clone());
+    assert!(a.save_error && a.undo_pin.is_none());
+    std::fs::write(&file, "tray=['sys-core','gpu-local','@disk']").unwrap();
+    let _ = handle(&mut a, remove);
+    let saved = std::fs::read(&file).unwrap();
+    assert_eq!(Config::read().unwrap().tray, ["sys-core", "@disk"]);
+    std::fs::write(&file, "tray=[").unwrap();
+    let _ = handle(&mut a, Msg::UndoPin);
+    assert!(a.save_error && a.undo_pin.is_some());
+    std::fs::write(&file, saved).unwrap();
+    let _ = handle(&mut a, Msg::UndoPin);
+    assert!(!a.save_error && a.undo_pin.is_none());
+    assert_eq!(
+        Config::read().unwrap().tray,
+        ["sys-core", "gpu-local", "@disk"]
+    );
 }

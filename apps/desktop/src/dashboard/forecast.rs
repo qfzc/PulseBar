@@ -236,7 +236,10 @@ pub(super) fn detail(a: &App, p: Ink) -> El<'static> {
     let mut body = widget::column![
         row![
             p.icon(Icon::Clock, p.cyan, 16.),
-            strong(tr("Extra reset forecast")).size(14).width(Fill),
+            text(tr("Extra reset forecast"))
+                .color(p.sub)
+                .size(13)
+                .width(Fill),
             switch(p, on, Msg::Forecast(Event::Toggle))
         ]
         .spacing(7)
@@ -324,7 +327,7 @@ pub(super) fn detail(a: &App, p: Ink) -> El<'static> {
         ]
         .align_y(Alignment::Center),
     );
-    wrap(p, body)
+    container(body).padding([3, 10]).into()
 }
 
 #[cfg(test)]

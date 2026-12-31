@@ -34,7 +34,7 @@ pub(super) fn load_color(p: Ink, v: f32, c: Color) -> Color {
     }
 }
 // The three plots use the same fixed percent scale. Missing history stays blank.
-struct Trend<'a>(&'a [f32], Color);
+struct Trend<'a>(&'a [f32], Color, Color);
 impl canvas::Program<Msg> for Trend<'_> {
     type State = ();
     fn draw(
@@ -86,7 +86,7 @@ impl canvas::Program<Msg> for Trend<'_> {
                     Stroke::default().with_width(1.5).with_color(c),
                 );
             }
-            f.fill(&Path::circle(end, 2.4), c);
+            f.fill(&Path::circle(end, 2.4), self.2);
         }
         vec![f.into_geometry()]
     }
@@ -101,7 +101,7 @@ fn dial<'a>(a: &'a App, p: Ink, key: &str) -> El<'a> {
     let color = load_color(p, n.unwrap_or_default(), c);
     let value = n.map_or_else(|| "—".into(), |v| format!("{v:.0}"));
     let title = row![
-        strong(if key == MEM {
+        text(if key == MEM {
             tr("RAM").to_owned()
         } else {
             name(key)
@@ -110,23 +110,50 @@ fn dial<'a>(a: &'a App, p: Ink, key: &str) -> El<'a> {
         .color(p.sub)
         .width(Fill),
         strong(value)
+            .width(34)
+            .align_x(Alignment::End)
             .size(19)
             .color(if color == c { p.fg } else { color }),
-        text(if n.is_some() { "%" } else { "" })
-            .size(12)
-            .color(p.sub)
+        container(
+            text(if n.is_some() { "%" } else { "" })
+                .size(12)
+                .color(p.sub)
+        )
+        .padding(iced::Padding::default().top(4))
     ]
     .align_y(Alignment::Center)
     .spacing(2);
-    let body =
-        widget::column![title, graphic(Trend(series, color)).width(Fill).height(35)].spacing(4);
+    let plot: El = graphic(Trend(series, c, color))
+        .width(Fill)
+        .height(35)
+        .into();
+    let plot = if series.len() == 1 {
+        tooltip(
+            plot,
+            text(tr("Collecting history…")).size(12).color(p.fg),
+            tooltip::Position::Bottom,
+        )
+        .padding(6)
+        .style(move |_| p.card(None))
+        .into()
+    } else {
+        plot
+    };
+    let body = widget::column![title, plot].spacing(4);
     clickable(
-        container(body).width(Fill).center_y(82).padding([0, 10]),
+        container(body).width(Fill).center_y(76).padding([0, 7]),
         key,
         p,
     )
 }
 
+pub(super) fn upload(p: Ink) -> Color {
+    if p.light {
+        rgb(0x516985)
+    } else {
+        rgb(0x9bb0c7)
+    }
+}
 struct Traffic<'a>(&'a [Vec<f32>; 2], Ink);
 impl canvas::Program<Msg> for Traffic<'_> {
     type State = ();
@@ -164,7 +191,7 @@ impl canvas::Program<Msg> for Traffic<'_> {
                         Size::new((pitch - 1.).max(1.), size),
                         0.55.into(),
                     ),
-                    [self.1.cyan, self.1.orange][i],
+                    [self.1.cyan, upload(self.1)][i],
                 );
             }
         }
@@ -173,7 +200,7 @@ impl canvas::Program<Msg> for Traffic<'_> {
 }
 fn network(a: &App, p: Ink) -> El<'_> {
     let mut labels = Column::new().spacing(4);
-    for (i, (symbol, c)) in [(Icon::Down, p.cyan), (Icon::Up, p.orange)]
+    for (i, (symbol, c)) in [(Icon::Down, p.cyan), (Icon::Up, upload(p))]
         .into_iter()
         .enumerate()
     {
@@ -188,7 +215,7 @@ fn network(a: &App, p: Ink) -> El<'_> {
                     .size(13)
                     .width(41)
                     .align_x(Alignment::End),
-                text(u.to_owned()).size(12).color(p.sub)
+                text(u.to_owned()).width(39).size(12).color(p.sub)
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -301,7 +328,7 @@ fn sections(keys: &[String]) -> impl Iterator<Item = &[String]> {
 }
 pub(super) fn height(a: &App) -> f32 {
     let keys = visible(a);
-    let mut h = 44.;
+    let mut h = BODY_TOP;
     for (i, part) in sections(&keys).enumerate() {
         if i > 0 {
             h += 8.
@@ -315,7 +342,7 @@ pub(super) fn height(a: &App) -> f32 {
                         line + match k[0].as_str() {
                             NET => 50.,
                             DISK => 32.,
-                            _ => 82.,
+                            _ => 76.,
                         }
                     })
                     .sum::<f32>()
@@ -339,7 +366,7 @@ pub(super) fn height(a: &App) -> f32 {
     if !subscriptions::issues(a, &keys).is_empty() {
         h += 56.;
     }
-    h.clamp(180., 480.)
+    h.clamp(146., 480.)
 }
 pub(super) fn overview(a: &App, p: Ink) -> El<'_> {
     let keys = visible(a);

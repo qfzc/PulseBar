@@ -1,9 +1,11 @@
 mod overview;
+pub(crate) mod quota_navigation;
 mod tray;
 use overview::{divider, overview, pin};
 pub(crate) mod connection;
 pub(crate) mod forecast;
 mod subscriptions;
+pub(crate) use subscriptions::plan_labels;
 pub(super) fn is_subscription(id: &str) -> bool {
     subscriptions::matches_id(id)
 }
@@ -60,9 +62,9 @@ fn is_cjk(c: char) -> bool {
 
 type El<'a> = Element<'a, Msg>;
 
-const BODY_TOP: f32 = 44.;
+const BODY_TOP: f32 = 40.;
 const TAB_HEIGHT: f32 = 29.;
-const TAB_GAP: f32 = 7.;
+const TAB_GAP: f32 = 3.;
 #[derive(Clone, Copy)]
 struct Ink {
     scroll_top: f32,
@@ -151,7 +153,7 @@ enum Icon {
     Refresh,
     Gear,
     Back,
-    Done,
+    Forward,
     Cpu,
     Gpu,
     Down,
@@ -204,7 +206,7 @@ impl canvas::Program<Msg> for Symbol {
         match self.0 {
             Terminal(bg) => {
                 f.fill(
-                    &Path::rounded_rectangle(Point::new(1., 3.), Size::new(22., 18.), 3.into()),
+                    &Path::rounded_rectangle(Point::new(2., 3.5), Size::new(20., 17.), 3.into()),
                     self.1,
                 );
                 for (a, b) in [
@@ -273,7 +275,7 @@ impl canvas::Program<Msg> for Symbol {
                 (17., 11.),
                 (23., 11.),
             ]),
-            Done => line(&[(4., 12.), (10., 18.), (20., 6.)]),
+            Forward => line(&[(9., 5.), (16., 12.), (9., 19.)]),
             Back => line(&[(15., 5.), (8., 12.), (15., 19.)]),
             Refresh => {
                 line(&[(20., 4.), (20., 10.), (14., 10.)]);
@@ -437,7 +439,7 @@ fn action(p: Ink, i: Icon, label: &'static str, cmd: Option<Msg>, on: bool) -> E
     })
     .into()
 }
-struct Chart<'a>(Vec<f32>, Color, &'a [std::time::Instant], bool);
+struct Chart<'a>(Vec<f32>, Color, &'a [std::time::Instant], bool, Color);
 impl canvas::Program<Msg> for Chart<'_> {
     type State = ();
     fn draw(
@@ -509,7 +511,7 @@ impl canvas::Program<Msg> for Chart<'_> {
                 );
             }
             f.fill(&Path::circle(last, 5.5), alpha(c, 0.22));
-            f.fill(&Path::circle(last, 2.8), c);
+            f.fill(&Path::circle(last, 2.8), self.4);
             if w > 85.
                 && self.2.len() >= points.len()
                 && let Some(pos) = cursor.position_in(b)
@@ -626,7 +628,11 @@ fn hero<'a>(a: &'a App, p: Ink, cpu: bool, pts: &[f32]) -> El<'a> {
             text(title).size(12).color(p.sub),
             strong(format!("{value:.1}%"))
                 .size(if main { 25 } else { 17 })
-                .color(overview::load_color(p, value, p.fg))
+                .color(if main {
+                    overview::load_color(p, value, p.fg)
+                } else {
+                    p.fg
+                })
         ]
         .spacing(3)
         .align_x(if main {
@@ -645,9 +651,15 @@ fn hero<'a>(a: &'a App, p: Ink, cpu: bool, pts: &[f32]) -> El<'a> {
                 stat(tr("Average"), avg, false),
                 stat(tr("Peak"), peak, false)
             ],
-            graphic(Chart(pts.to_vec(), c, stamps, false))
-                .width(Fill)
-                .height(91),
+            graphic(Chart(
+                pts.to_vec(),
+                c,
+                stamps,
+                false,
+                overview::load_color(p, *v, c)
+            ))
+            .width(Fill)
+            .height(91),
             axis
         ]
         .spacing(3),
@@ -996,7 +1008,7 @@ fn legacy_summary(a: &App) -> String {
         };
         let title = match key.as_str() {
             _ if subscriptions::matches_id(source(key)) => {
-                subscriptions::title(key, s, a.config.tray_graphs)
+                subscriptions::title(a, key, s, a.config.tray_graphs)
             }
             _ if source(key).starts_with("ai-proxy/") => {
                 let today = key.starts_with("@today:");
@@ -1459,7 +1471,7 @@ fn generic<'a>(p: Ink, s: &'a Snapshot, detail: bool, config: &Config) -> El<'a>
                 col = col
                     .push(text(format!("{label}  {current_text}")).size(14))
                     .push(
-                        graphic(Chart(points.clone(), p.cyan, &[], false))
+                        graphic(Chart(points.clone(), p.cyan, &[], false, p.cyan))
                             .height(48)
                             .width(Fill),
                     )
@@ -1750,14 +1762,21 @@ fn settings(a: &App, p: Ink) -> El<'static> {
     ]
     .spacing(2);
     let mut selected_rows = Column::new().spacing(3);
-    let mut choices = Column::new().spacing(2);
+    let mut choices = Vec::<El>::new();
     let mut pins = ordered(a);
+    // Missing windows are explanations, never synthetic pin targets.
+    let mut unavailable = Vec::new();
     for id in ids(a).into_iter().filter(|id| id.starts_with("plan/")) {
         if let Some(i) = pins.iter().position(|k| k == &id) {
             let r = a
                 .data
                 .get(&id)
                 .and_then(pulsebar_plugins_ai::subscriptions::reading);
+            if !r.as_ref().is_some_and(|r| r.available && r.error.is_none()) {
+                unavailable.push(id.clone());
+                pins.remove(i);
+                continue;
+            }
             pins.splice(
                 i..=i,
                 r.iter()
@@ -1777,20 +1796,39 @@ fn settings(a: &App, p: Ink) -> El<'static> {
                 .map(|k| format!("{prefix}{k}"))
                 .collect();
             options.sort_by_key(|key| !key[prefix.len()..].starts_with("Gemini"));
+            if options.is_empty() {
+                unavailable.push(id.to_owned())
+            }
             pins.splice(i..=i, options);
         }
     }
     if let Some(i) = pins.iter().position(|k| k == CLAUDE) {
-        pins.insert(i + 1, format!("@week:{CLAUDE}"))
+        let reading = a
+            .data
+            .get(CLAUDE)
+            .and_then(pulsebar_plugins_ai::subscriptions::reading);
+        let windows = reading
+            .iter()
+            .filter(|r| r.available && r.error.is_none())
+            .flat_map(|r| r.windows())
+            .filter_map(|(k, _)| subscriptions::pin_key(CLAUDE, k))
+            .collect::<Vec<_>>();
+        if windows.is_empty() {
+            unavailable.push(CLAUDE.into())
+        }
+        pins.splice(i..=i, windows);
     }
     let (five, week) = subscriptions::codex_windows(a);
     if let Some(i) = pins.iter().position(|k| k == CODEX) {
         pins.remove(i);
+        if !five && !week {
+            unavailable.push(CODEX.into())
+        }
         if week && !subscriptions::old_week_pin(a) {
             pins.insert(i, format!("@week:{CODEX}"));
         }
         if five {
-            pins.insert(i, CODEX.into());
+            pins.insert(i, CODEX.into())
         }
     }
     for id in ids(a).into_iter().filter(|k| k.starts_with("ai-proxy/")) {
@@ -1808,7 +1846,33 @@ fn settings(a: &App, p: Ink) -> El<'static> {
             .position(|v| v == k)
             .unwrap_or(usize::MAX)
     });
-    let has_choices = pins.iter().any(|key| !a.config.tray.contains(key));
+    let mut disabled = Vec::<El>::new();
+    let mut missing = Vec::<El>::new();
+    let mut no_windows = Vec::<El>::new();
+    for id in unavailable {
+        if a.config.tray.iter().any(|k| source(k) == id) {
+            continue;
+        }
+        let item = container(
+            row![
+                subscriptions::symbol(a, p, &id),
+                text(name(&id))
+                    .size(13)
+                    .color(p.sub)
+                    .wrapping(widget::text::Wrapping::Glyph)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 8])
+        .into();
+        if a.config.disabled.contains(&id) {
+            disabled.push(item)
+        } else {
+            no_windows.push(item)
+        }
+    }
+    let hidden = tray::eligible(a).rev().take(omitted).collect::<Vec<_>>();
     for key in pins {
         let selected = a.config.tray.contains(&key);
         let enabled = selected || a.senders.contains_key(source(&key));
@@ -1817,7 +1881,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         {
             name(CODEX)
         } else if key.starts_with("@quota:") || matches!(source(&key), AGY | AGY_B) {
-            subscriptions::pin_label(&key)
+            subscriptions::pin_label(a, &key)
         } else if subscriptions::matches_id(source(&key)) {
             format!(
                 "{} · {}",
@@ -1846,7 +1910,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         } else {
             label
         };
-        let c = if enabled { p.fg } else { alpha(p.sub, 0.72) };
+        let c = if enabled { p.fg } else { p.sub };
         let mark = if selected {
             tr("Remove")
         } else if enabled {
@@ -1870,10 +1934,16 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         let mut title = column![label].width(Fill);
         if selected {
             title = title.push(
-                text(tray::value(a, &key))
-                    .size(12)
-                    .font(Font::MONOSPACE)
-                    .color(p.sub),
+                text(if hidden.contains(&key.as_str()) {
+                    format!("{} · {}", tray::value(a, &key), tr("Hidden"))
+                } else if !a.senders.contains_key(source(&key)) {
+                    tr("Disabled").into()
+                } else {
+                    tray::value(a, &key)
+                })
+                .size(12)
+                .font(Font::MONOSPACE)
+                .color(p.sub),
             );
         }
         let content = row![
@@ -1891,7 +1961,7 @@ fn settings(a: &App, p: Ink) -> El<'static> {
         let item = button(content)
             .width(Fill)
             .padding([6, 8])
-            .on_press_maybe(enabled.then_some(Msg::Tray(key)))
+            .on_press_maybe(enabled.then(|| Msg::Tray(key.clone())))
             .style(move |_, state| button::Style {
                 background: Some(
                     alpha(
@@ -1908,7 +1978,9 @@ fn settings(a: &App, p: Ink) -> El<'static> {
                 border: border::rounded(7),
                 ..Default::default()
             });
-        if let Some(i) = index {
+        if selected && a.config.tray.len() == 1 {
+            selected_rows = selected_rows.push(item)
+        } else if let Some(i) = index {
             selected_rows = selected_rows.push(
                 row![
                     item,
@@ -1929,36 +2001,51 @@ fn settings(a: &App, p: Ink) -> El<'static> {
                 ]
                 .align_y(Alignment::Center),
             )
+        } else if a.config.disabled.iter().any(|id| id == source(&key)) {
+            disabled.push(item.into())
+        } else if !enabled {
+            missing.push(item.into())
         } else {
-            choices = choices.push(item)
+            choices.push(item.into())
         }
     }
     if a.tab == 0 {
         if omitted > 0 {
             menu = menu.push(
-                text(msg(
-                    "{} more · All pinned readings below",
-                    &[&omitted.to_string()],
-                ))
-                .size(12)
-                .color(p.sub),
+                text(msg("Menu bar full · {} hidden", &[&omitted.to_string()]))
+                    .size(12)
+                    .color(p.sub),
             )
+        }
+
+        if let Some((key, _)) = &a.undo_pin
+            && !a.config.tray.contains(key)
+        {
+            menu = menu.push(
+                button(text(tr("Undo removal")).size(13).color(p.link))
+                    .style(button::text)
+                    .on_press(Msg::UndoPin),
+            );
         }
         if !a.config.tray.is_empty() {
             menu = menu.push(selected_rows)
         }
-        if !has_choices {
-            return col
-                .push(section(p, tr("Menu bar preview")))
-                .push(wrap(p, menu))
-                .into();
-        }
-        return col
+        let mut content = col
             .push(section(p, tr("Menu bar preview")))
-            .push(wrap(p, menu))
-            .push(section(p, tr("Available readings")))
-            .push(wrap(p, choices))
-            .into();
+            .push(wrap(p, menu));
+        for (label, items) in [
+            ("Available readings", choices),
+            ("No windows · Check source in Overview", no_windows),
+            ("Disabled · Enable in General", disabled),
+            ("Unavailable · Check sources in General", missing),
+        ] {
+            if !items.is_empty() {
+                content = content
+                    .push(section(p, tr(label)))
+                    .push(wrap(p, Column::with_children(items).spacing(2)))
+            }
+        }
+        return content.into();
     }
     let col = col.push(section(p, tr("Show and reorder metrics")));
     let mut order = Column::new().spacing(4);
@@ -2020,7 +2107,7 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
         NET => {
             for i in 0..2 {
                 let pts = &a.net[i];
-                let c = [p.cyan, p.orange][i];
+                let c = [p.cyan, overview::upload(p)][i];
                 let title = row![
                     p.icon([Icon::Down, Icon::Up][i], c, 17.),
                     text([tr("Download"), tr("Upload")][i])
@@ -2040,7 +2127,7 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
                 if !pts.is_empty() {
                     card = card
                         .push(
-                            graphic(Chart(pts.clone(), c, &a.stamps[0], true))
+                            graphic(Chart(pts.clone(), c, &a.stamps[0], true, c))
                                 .height(79)
                                 .width(Fill),
                         )
@@ -2110,6 +2197,11 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     }
     let p = Ink::new(a.config.appearance.light.unwrap_or(a.system_light));
     let sub = a.settings || a.detail.is_some();
+    let show_name = a
+        .quota_focus
+        .as_ref()
+        .filter(|_| !sub)
+        .and_then(|(id, _)| id.strip_prefix("plan/"));
     let title = if let Some(d) = a.editor.as_ref().filter(|_| a.editing) {
         if d.before.is_some() {
             tr("Edit account").into()
@@ -2120,12 +2212,12 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
         tr("Settings").into()
     } else if let Some(k) = &a.detail {
         if k.starts_with("plan/") {
-            subscriptions::account_label(a, k, if a.panel_limit.width < 340. { 14 } else { 16 })
+            subscriptions::account_label(a, k)
         } else {
             detail_title(&a.config, &name(k), a.panel_limit.width)
         }
     } else {
-        "PulseBar".into()
+        show_name.unwrap_or("PulseBar").to_owned()
     };
     let choosing = a.detail.as_ref().is_some_and(|id| a.connection.editing(id));
     let mut header = row![
@@ -2141,70 +2233,100 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
                 Some(if a.editing || choosing {
                     Msg::Account(account::Event::Cancel)
                 } else {
-                    Msg::Menu("show".into())
+                    Msg::Back
                 }),
                 false,
             )
         } else {
             p.icon(Icon::Pulse, p.cyan, 21.)
         },
-        strong(title).size(15).width(Fill).color(p.fg)
+        strong(title)
+            .size(if show_name.is_some() { 12 } else { 14 })
+            .width(Fill)
+            .wrapping(widget::text::Wrapping::Glyph)
+            .color(p.fg)
     ]
     .align_y(Alignment::Center)
     .spacing(7);
     if let Some(d) = a.editor.as_ref().filter(|_| a.editing) {
         header = header.push(accounts::save(p, d, d.conflict(&a.config) || a.error))
     }
-    if !sub && !a.config.tray.is_empty() {
+    if show_name.is_none() && !sub && !a.config.tray.is_empty() {
         let hidden = a.last_display.omitted;
         if hidden > 0 {
             header = header.push(
-                button(
-                    strong(msg("+{} more", &[&hidden.to_string()]))
-                        .size(12)
-                        .color(p.link),
+                tooltip(
+                    button(
+                        row![
+                            p.icon(Icon::Pin, p.link, 14.),
+                            text(msg("{} hidden", &[&hidden.to_string()]))
+                                .size(12)
+                                .color(p.link)
+                        ]
+                        .spacing(3)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 7])
+                    .on_press(Msg::AllPins)
+                    .style(move |_, state| button::Style {
+                        border: border::rounded(8),
+                        background: Some(
+                            alpha(
+                                p.cyan,
+                                if state == button::Status::Hovered {
+                                    0.16
+                                } else {
+                                    0.08
+                                },
+                            )
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }),
+                    text(tr("Menu bar full · Manage pins")).size(12).color(p.fg),
+                    tooltip::Position::Bottom,
                 )
-                .padding([6, 7])
-                .on_press(Msg::AllPins)
-                .style(move |_, state| button::Style {
-                    border: border::rounded(8),
-                    background: Some(
-                        alpha(
-                            p.cyan,
-                            if state == button::Status::Hovered {
-                                0.16
-                            } else {
-                                0.08
-                            },
-                        )
-                        .into(),
-                    ),
-                    ..Default::default()
-                }),
+                .padding(6)
+                .style(move |_| p.card(None)),
             );
         }
     }
-    if !a.settings {
-        let sent = a.refresh % 2 == 1;
-        header = header
-            .push(action(
-                p,
-                if sent { Icon::Done } else { Icon::Refresh },
-                if sent {
-                    tr("Refresh requested")
-                } else {
-                    tr("Refresh all")
-                },
-                Some(Msg::Menu("refresh".into())),
-                sent,
-            ))
-            .push(action(
-                p,
-                Icon::Gear,
-                tr("Settings"),
-                Some(Msg::Menu("settings".into())),
-                false,
-            ))
+    if !sub {
+        let busy = !a.checking.is_empty();
+        header = header.push(action(
+            p,
+            Icon::Refresh,
+            if busy {
+                tr("Checking…")
+            } else {
+                tr("Refresh all")
+            },
+            Some(Msg::Menu("refresh".into())),
+            busy,
+        ));
+    }
+    if !a.settings && !a.editing {
+        header = header.push(action(
+            p,
+            Icon::Gear,
+            tr("Settings"),
+            Some(Msg::Menu("settings".into())),
+            false,
+        ))
+    }
+    if !a.editing
+        && let Some(k) = &a.detail
+        && !is_subscription(k)
+    {
+        let id = source(k);
+        let busy = a.checking.contains(id);
+        header = header.push(action(
+            p,
+            Icon::Refresh,
+            tr("Refresh source"),
+            (!busy).then(|| Msg::Action(id.to_owned(), String::new())),
+            busy,
+        ));
     }
     let mut root = column![container(header.height(30)).padding([0, 7])].spacing(TAB_GAP);
     let show_tabs = a.settings && !a.editing;
@@ -2222,6 +2344,20 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
             })
             .size(12)
             .color(p.warn),
+        )
+    }
+    if !a.settings
+        && !a.editing
+        && a.detail
+            .as_ref()
+            .map_or(!a.refresh_failed.is_empty(), |id| {
+                a.refresh_failed.contains(source(id))
+            })
+    {
+        content = content.push(
+            text(tr("Refresh could not start. Try again."))
+                .color(p.warn)
+                .size(12),
         )
     }
     let body = if let Some(d) = a.editor.as_ref().filter(|_| a.editing) {
@@ -2254,10 +2390,15 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     .height(Fill)
     .width(Fill)
     .id(scrollable::Id::new("dashboard"));
+    let scroll = if sub {
+        scroll
+    } else {
+        scroll.on_scroll(|v| Msg::Scrolled(v.absolute_offset().y))
+    };
     let footer = if sub {
         None
     } else {
-        subscriptions::footer(a, p, &visible(a))
+        subscriptions::footer(a, p, &visible(a)).map(|f| column![divider(p), f].spacing(2))
     };
     root = root.push(column![scroll].height(Fill).push_maybe(footer));
     let opacity = if !a.glass || a.config.appearance.reduce_transparency || system_solid() {

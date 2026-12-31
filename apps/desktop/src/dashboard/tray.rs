@@ -38,7 +38,7 @@ pub(super) fn value(a: &App, key: &str) -> String {
             .filter(|s| s.ends_with('%'))
             .unwrap_or("—")
             .to_owned(),
-        _ if is_subscription(source(key)) => subscriptions::title(key, s, false)
+        _ if is_subscription(source(key)) => subscriptions::title(a, key, s, false)
             .split_whitespace()
             .last()
             .unwrap_or("—")
@@ -47,10 +47,10 @@ pub(super) fn value(a: &App, key: &str) -> String {
         _ => short_name(&s.summary, 16),
     }
 }
-fn label(key: &str) -> String {
+fn label(a: &App, key: &str) -> String {
     match source(key) {
-        _ if key.starts_with("@quota:") => subscriptions::pin_label(key),
-        AGY | AGY_B => subscriptions::pin_label(key)
+        _ if key.starts_with("@quota:") => subscriptions::pin_label(a, key),
+        AGY | AGY_B => subscriptions::pin_label(a, key)
             .replace("AG-", "")
             .replace("Gemini", "Gem")
             .replace("Claude/GPT", "C/G"),
@@ -76,10 +76,10 @@ fn reading(a: &App, key: &str, graphs: bool) -> String {
             match subscriptions::codex_windows(a) {
                 (false, true) => "Codex 7d".into(),
                 (false, false) => "Codex".into(),
-                _ => label(key),
+                _ => label(a, key),
             }
         } else {
-            label(key)
+            label(a, key)
         },
         value,
         width = if is_subscription(source(key)) { 5 } else { 4 }
@@ -207,15 +207,16 @@ fn compact(a: &App, keys: &[&str], budget: usize, graphs: bool) -> Display {
         omitted,
     }
 }
-pub(crate) fn display(a: &App) -> Display {
-    let keys: Vec<_> = a
-        .config
+pub(super) fn eligible(a: &App) -> impl DoubleEndedIterator<Item = &str> {
+    a.config
         .tray
         .iter()
         .map(String::as_str)
         .filter(|key| !subscriptions::duplicate_pin(a, key))
         .filter(|key| a.senders.contains_key(source(key)) || a.data.contains_key(source(key)))
-        .collect();
+}
+pub(crate) fn display(a: &App) -> Display {
+    let keys: Vec<_> = eligible(a).collect();
     let width = if cfg!(target_os = "macos") {
         a.tray_width
     } else if cfg!(windows) {
