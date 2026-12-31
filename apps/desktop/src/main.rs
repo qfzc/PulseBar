@@ -25,6 +25,7 @@ enum Msg {
     Open,
     QuotaFocus(String, String),
     MoreIssues(usize),
+    HomeHint(dashboard::HomeHint, bool),
     Present,
     Connection(connection::Event),
     Forecast(forecast::Event),
@@ -117,6 +118,7 @@ struct App {
     checking: std::collections::BTreeSet<String>,
     memory: Vec<f32>,
     issue_page: usize,
+    home_hint: Option<dashboard::HomeHint>,
     plan_labels: BTreeMap<String, String>,
     focus_window: Option<String>,
     quota_hover: Option<(String, String)>,
@@ -496,6 +498,7 @@ fn boot(now: std::time::Instant) -> (App, Task<Msg>) {
             checking: Default::default(),
             memory: Vec::new(),
             issue_page: 0,
+            home_hint: None,
             plan_labels: Default::default(),
             focus_window: None,
             quota_hover: None,
@@ -834,6 +837,7 @@ impl App {
         self.detail = None;
         self.quota_hover = None;
         self.issue_page = 0;
+        self.home_hint = None;
         self.home_scroll = Default::default();
         self.home_snap = None;
         self.quota_focus = None;
@@ -859,9 +863,18 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             | Msg::Focus(_, false)
     ) {
         a.quota_hover = None;
+        a.home_hint = None;
     }
     match m {
+        Msg::HomeHint(hint, inside) => {
+            if inside && !a.in_section() {
+                a.home_hint = Some(hint)
+            } else if a.home_hint.as_ref() == Some(&hint) {
+                a.home_hint = None
+            }
+        }
         Msg::Account(account::Event::Next(back)) | Msg::Navigate(back) if !a.in_section() => {
+            a.home_hint = None;
             return dashboard::quota_navigation::advance(a, back);
         }
         Msg::Navigate(_) => {}
@@ -879,6 +892,7 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
                 a.home_scroll.y = y;
                 a.home_snap = None;
                 a.quota_hover = None;
+                a.home_hint = None;
             }
         }
         Msg::RevealQuota(y) => {
@@ -911,6 +925,7 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             // Crossing columns can dispatch the new enter before the old exit.
             if inside && !a.in_section() {
                 a.quota_focus = None;
+                a.home_hint = None;
                 a.quota_hover = Some(key)
             } else if a.quota_hover.as_ref() == Some(&key) {
                 a.quota_hover = None
@@ -1481,6 +1496,9 @@ fn handle(a: &mut App, m: Msg) -> Task<Msg> {
             _ => {}
         },
         Msg::Data(s, fresh) => {
+            if matches!(a.home_hint,Some(dashboard::HomeHint::History(id)) if id==s.id) {
+                a.home_hint = None;
+            }
             a.checking.remove(&s.id);
             a.refresh_failed.remove(&s.id);
             for target in [&mut a.quota_focus, &mut a.quota_hover] {

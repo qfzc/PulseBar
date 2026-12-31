@@ -142,7 +142,7 @@ messages! {
     "Cancel" => "取消",
     "Back to overview" => "返回概览",
     "{} hidden" => "隐藏 {} 项",
-    "Menu bar full · Manage pins" => "菜单栏空间不足，管理固定项",
+    "Menu bar full\nManage pins" => "菜单栏空间不足\n管理固定项",
     "Hidden" => "已隐藏",
     "Disabled" => "未启用",
     "No windows · Check source in Overview" => "暂无额度窗口 · 请在概览检查来源",

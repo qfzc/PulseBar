@@ -128,14 +128,7 @@ fn dial<'a>(a: &'a App, p: Ink, key: &str) -> El<'a> {
         .height(35)
         .into();
     let plot = if series.len() == 1 {
-        tooltip(
-            plot,
-            text(tr("Collecting history…")).size(12).color(p.fg),
-            tooltip::Position::Bottom,
-        )
-        .padding(6)
-        .style(move |_| p.card(None))
-        .into()
+        home_hint(plot, HomeHint::History(if key == GPU { GPU } else { CPU }))
     } else {
         plot
     };

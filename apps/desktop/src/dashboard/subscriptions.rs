@@ -129,26 +129,9 @@ pub(super) fn issues(a: &App, keys: &[String]) -> Vec<Issue> {
     result.sort_by_key(|item| item.rank);
     result
 }
-fn hint(p: Ink, content: impl Into<El<'static>>, label: String) -> El<'static> {
-    tooltip(
-        content,
-        text(label)
-            .size(12)
-            .color(p.fg)
-            .wrapping(widget::text::Wrapping::Glyph),
-        tooltip::Position::Bottom,
-    )
-    .padding(6)
-    .gap(2)
-    .style(move |_| container::Style {
-        background: Some(p.pane.into()),
-        ..p.card(None)
-    })
-    .into()
-}
-fn named(p: Ink, id: &str, content: impl Into<El<'static>>, title: &str) -> El<'static> {
+fn named(id: &str, content: impl Into<El<'static>>, title: &str) -> El<'static> {
     if title != name(id) {
-        hint(p, content, name(id))
+        home_hint(content, HomeHint::Account(id.to_owned()))
     } else {
         content.into()
     }
@@ -199,7 +182,6 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         ]
         .spacing(2);
         line = line.push(named(
-            p,
             &item.id,
             button(content)
                 .padding([4, 4])
@@ -226,8 +208,7 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
     }
     if pages > 1 {
         let last = page + 1 == pages;
-        line = line.push(hint(
-            p,
+        line = line.push(home_hint(
             button(
                 row![
                     text(format!("{}/{}", page + 1, pages))
@@ -240,7 +221,7 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
             .padding([11, 4])
             .style(button::text)
             .on_press(Msg::MoreIssues((page + 1) % pages)),
-            tr(if last { "First page" } else { "Next page" }).into(),
+            HomeHint::Page,
         ));
     }
     Some(
@@ -673,8 +654,21 @@ fn label_width(a: &App) -> f32 {
         116.
     }
 }
+// Tall multi-account tables have a small gap below the column labels and
+// between providers. Keep the compact layout on short screens and single rows.
+fn row_gap(a: &App, keys: &[String]) -> f32 {
+    // Only spread out long lists whose primary rows alone occupy at least
+    // half the available body. Preserve the fit of shorter mixed dashboards.
+    if a.panel_limit.height >= 400.
+        && keys.len() as f32 * 29. >= (a.panel_limit.height - BODY_TOP) / 2.
+    {
+        2.
+    } else {
+        0.
+    }
+}
 pub(super) fn table_height(a: &App, keys: &[String]) -> f32 {
-    let mut height = quota_navigation::HEADER + 7.;
+    let mut height = quota_navigation::HEADER + 7. + row_gap(a, keys) * (keys.len() as f32 + 2.);
     for id in keys {
         height += 29.;
         if id == CODEX && a.config.codex_reset_forecast {
@@ -735,14 +729,18 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
         text_color: Some(p.sub),
         ..Default::default()
     });
-    let mut body = widget::column![Space::with_height(quota_navigation::HEADER)];
+    let gap = row_gap(a, keys);
+    let mut body = widget::column![Space::with_height(quota_navigation::HEADER + 2. * gap)];
     for id in keys {
+        if gap > 0. {
+            body = body.push(Space::with_height(gap));
+        }
         let mut section = Column::new();
         let short = row_name(a, id);
         let title = || {
             row![
                 symbol(a, p, id),
-                named(p, id, text(short.clone()).size(13), &short)
+                named(id, text(short.clone()).size(13), &short)
             ]
             .spacing(7)
             .align_y(Alignment::Center)
@@ -1390,6 +1388,41 @@ mod layout_tests {
                 cards,
             },
         );
+    }
+    #[test]
+    fn title_hints_follow_page_and_restore_keyboard_context() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        for id in ["plan/东区团队订阅", "plan/B", "plan/C", "plan/D"] {
+            add(&mut a, id, &[("7d", 100., None)]);
+        }
+        let focus = ("plan/东区团队订阅".to_owned(), "7d".to_owned());
+        a.quota_focus = Some(focus.clone());
+        let account = HomeHint::Account(focus.0.clone());
+        let _ = handle(&mut a, Msg::HomeHint(account.clone(), true));
+        assert_eq!(home_caption(&a).as_deref(), Some("东区团队订阅"));
+        let _ = handle(&mut a, Msg::HomeHint(HomeHint::Page, true));
+        let _ = handle(&mut a, Msg::HomeHint(account, false));
+        assert_eq!(home_caption(&a).as_deref(), Some("Next page"));
+        let _ = handle(&mut a, Msg::MoreIssues(1));
+        assert_eq!(home_caption(&a).as_deref(), Some("First page"));
+        let _ = handle(&mut a, Msg::HomeHint(HomeHint::Page, false));
+        assert_eq!(a.quota_focus, Some(focus));
+        assert_eq!(home_caption(&a).as_deref(), Some("东区团队订阅"));
+        let _ = handle(&mut a, Msg::HomeHint(HomeHint::Settings, true));
+        let _ = handle(&mut a, Msg::Scrolled(12.));
+        assert!(a.home_hint.is_none());
+        assert_eq!(home_caption(&a).as_deref(), Some("东区团队订阅"));
+    }
+    #[test]
+    fn long_tables_allow_air_only_in_tall_panels() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        let keys = vec![CLAUDE.to_string(); 12];
+        a.panel_limit.height = 300.;
+        let compact = table_height(&a, &keys);
+        let single = table_height(&a, &keys[..1]);
+        a.panel_limit.height = 480.;
+        assert_eq!(table_height(&a, &keys[..1]), single);
+        assert_eq!(table_height(&a, &keys), compact + 28.);
     }
     #[test]
     fn recovery_is_scoped_to_login_failures() {

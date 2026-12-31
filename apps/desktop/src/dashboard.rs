@@ -396,7 +396,7 @@ impl Ink {
         .into()
     }
 }
-fn action(p: Ink, i: Icon, label: &'static str, cmd: Option<Msg>, on: bool) -> El<'static> {
+fn icon_button(p: Ink, i: Icon, cmd: Option<Msg>, on: bool) -> El<'static> {
     let color = if on || matches!(i, Icon::Back) {
         p.cyan
     } else if cmd.is_none() {
@@ -404,7 +404,7 @@ fn action(p: Ink, i: Icon, label: &'static str, cmd: Option<Msg>, on: bool) -> E
     } else {
         p.sub
     };
-    let btn = button(p.icon(i, color, 18.))
+    button(p.icon(i, color, 18.))
         .padding(6)
         .style(move |_, s| button::Style {
             background: Some(
@@ -422,9 +422,13 @@ fn action(p: Ink, i: Icon, label: &'static str, cmd: Option<Msg>, on: bool) -> E
             border: border::rounded(9),
             ..Default::default()
         })
-        .on_press_maybe(cmd);
+        .on_press_maybe(cmd)
+        .into()
+}
+fn action(p: Ink, i: Icon, label: &'static str, cmd: Option<Msg>, on: bool) -> El<'static> {
+    let btn = icon_button(p, i, cmd, on);
     if matches!(i, Icon::Back) {
-        return btn.into();
+        return btn;
     }
     tooltip(
         btn,
@@ -2188,6 +2192,58 @@ fn detail<'a>(a: &'a App, k: &str, p: Ink) -> El<'a> {
 fn detail_title(c: &Config, title: &str, width: f32) -> String {
     alias(c, title, if width < 340. { 14 } else { 16 })
 }
+// The fixed title is the only hint surface on the overview. Floating labels
+// can obscure the next metric or the usage preview in a short panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HomeHint {
+    Account(String),
+    Page,
+    Pins,
+    Refresh,
+    Settings,
+    History(&'static str),
+}
+fn home_hint<'a>(content: impl Into<El<'a>>, hint: HomeHint) -> El<'a> {
+    widget::mouse_area(content)
+        .on_enter(Msg::HomeHint(hint.clone(), true))
+        .on_exit(Msg::HomeHint(hint, false))
+        .into()
+}
+fn home_caption(a: &App) -> Option<String> {
+    if a.in_section() {
+        return None;
+    }
+    match &a.home_hint {
+        Some(HomeHint::Account(id)) => Some(name(id)),
+        Some(HomeHint::Page) => {
+            // The pointer can remain on the same button when its direction changes.
+            let pages = subscriptions::issues(a, &visible(a)).len().div_ceil(3);
+            (pages > 1).then(|| {
+                tr(if a.issue_page % pages + 1 == pages {
+                    "First page"
+                } else {
+                    "Next page"
+                })
+                .to_owned()
+            })
+        }
+        Some(HomeHint::Pins) => Some(tr("Menu bar full\nManage pins").into()),
+        Some(HomeHint::Refresh) => Some(
+            tr(if a.checking.is_empty() {
+                "Refresh all"
+            } else {
+                "Checking…"
+            })
+            .into(),
+        ),
+        Some(HomeHint::Settings) => Some(tr("Settings").into()),
+        Some(HomeHint::History(_)) => Some(tr("Collecting history…").into()),
+        None => a
+            .quota_focus
+            .as_ref()
+            .and_then(|(id, _)| id.strip_prefix("plan/").map(str::to_owned)),
+    }
+}
 pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     if diagnostic("--blank") {
         return Space::new(Fill, Fill).into();
@@ -2197,11 +2253,9 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     }
     let p = Ink::new(a.config.appearance.light.unwrap_or(a.system_light));
     let sub = a.settings || a.detail.is_some();
-    let show_name = a
-        .quota_focus
-        .as_ref()
-        .filter(|_| !sub)
-        .and_then(|(id, _)| id.strip_prefix("plan/"));
+    let caption = home_caption(a);
+    let show_name = matches!(a.home_hint, Some(HomeHint::Account(_)))
+        || (a.home_hint.is_none() && caption.is_some());
     let title = if let Some(d) = a.editor.as_ref().filter(|_| a.editing) {
         if d.before.is_some() {
             tr("Edit account").into()
@@ -2217,7 +2271,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
             detail_title(&a.config, &name(k), a.panel_limit.width)
         }
     } else {
-        show_name.unwrap_or("PulseBar").to_owned()
+        caption.as_deref().unwrap_or("PulseBar").to_owned()
     };
     let choosing = a.detail.as_ref().is_some_and(|id| a.connection.editing(id));
     let mut header = row![
@@ -2241,7 +2295,7 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
             p.icon(Icon::Pulse, p.cyan, 21.)
         },
         strong(title)
-            .size(if show_name.is_some() { 12 } else { 14 })
+            .size(if caption.is_some() { 12 } else { 14 })
             .width(Fill)
             .wrapping(widget::text::Wrapping::Glyph)
             .color(p.fg)
@@ -2251,61 +2305,57 @@ pub(super) fn view(a: &App, _: window::Id) -> El<'_> {
     if let Some(d) = a.editor.as_ref().filter(|_| a.editing) {
         header = header.push(accounts::save(p, d, d.conflict(&a.config) || a.error))
     }
-    if show_name.is_none() && !sub && !a.config.tray.is_empty() {
+    if !show_name && !sub && !a.config.tray.is_empty() {
         let hidden = a.last_display.omitted;
         if hidden > 0 {
-            header = header.push(
-                tooltip(
-                    button(
-                        row![
-                            p.icon(Icon::Pin, p.link, 14.),
-                            text(msg("{} hidden", &[&hidden.to_string()]))
-                                .size(12)
-                                .color(p.link)
-                        ]
-                        .spacing(3)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding([6, 7])
-                    .on_press(Msg::AllPins)
-                    .style(move |_, state| button::Style {
-                        border: border::rounded(8),
-                        background: Some(
-                            alpha(
-                                p.cyan,
-                                if state == button::Status::Hovered {
-                                    0.16
-                                } else {
-                                    0.08
-                                },
-                            )
-                            .into(),
-                        ),
-                        ..Default::default()
-                    }),
-                    text(tr("Menu bar full · Manage pins")).size(12).color(p.fg),
-                    tooltip::Position::Bottom,
+            header = header.push(home_hint(
+                button(
+                    row![
+                        p.icon(Icon::Pin, p.link, 14.),
+                        text(msg("{} hidden", &[&hidden.to_string()]))
+                            .size(12)
+                            .color(p.link)
+                    ]
+                    .spacing(3)
+                    .align_y(Alignment::Center),
                 )
-                .padding(6)
-                .style(move |_| p.card(None)),
-            );
+                .padding([6, 7])
+                .on_press(Msg::AllPins)
+                .style(move |_, state| button::Style {
+                    border: border::rounded(8),
+                    background: Some(
+                        alpha(
+                            p.cyan,
+                            if state == button::Status::Hovered {
+                                0.16
+                            } else {
+                                0.08
+                            },
+                        )
+                        .into(),
+                    ),
+                    ..Default::default()
+                }),
+                HomeHint::Pins,
+            ));
         }
     }
     if !sub {
-        let busy = !a.checking.is_empty();
-        header = header.push(action(
-            p,
-            Icon::Refresh,
-            if busy {
-                tr("Checking…")
-            } else {
-                tr("Refresh all")
-            },
-            Some(Msg::Menu("refresh".into())),
-            busy,
-        ));
-    }
-    if !a.settings && !a.editing {
+        header = header
+            .push(home_hint(
+                icon_button(
+                    p,
+                    Icon::Refresh,
+                    Some(Msg::Menu("refresh".into())),
+                    !a.checking.is_empty(),
+                ),
+                HomeHint::Refresh,
+            ))
+            .push(home_hint(
+                icon_button(p, Icon::Gear, Some(Msg::Menu("settings".into())), false),
+                HomeHint::Settings,
+            ))
+    } else if !a.settings && !a.editing {
         header = header.push(action(
             p,
             Icon::Gear,
