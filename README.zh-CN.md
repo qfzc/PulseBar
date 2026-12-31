@@ -1,12 +1,12 @@
 # PulseBar
 
-**0.3.0** · [六家订阅接入](docs/coding-plans.md)
+**0.3.1** · [六家订阅接入](docs/coding-plans.md)
 
 单击菜单栏打开主页。CPU、GPU、内存走势来自已有采样，留白表示还没有足够的历史。订阅剩余不超过 10%、失效或不可用时，顶部按耗尽、低余量、来源异常和过期排序，每页最多三项。点击可进入对应详情。这个提示不触发通知，通知仍须在账号中单独配置。缺失窗口显示横杠，悬停看用量和本地重置时间。
 
 设置 → 通用 → AI 账号 → 添加 → 订阅。腾讯云为实验性接入，需要已授权的命名 STS 身份和 Python 3、tccli、腾讯云 SDK。智谱、MiniMax、Kimi 使用订阅密钥，百炼和方舟分别使用已授权的 bl、arkcli。六家仅以模拟响应验证，真实可用性取决于服务和账号权限。
 
-[English](README.md) · 简体中文　|　**下载** [v0.3.0](https://github.com/qfzc/PulseBar/releases/tag/v0.3.0) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/SHA256SUMS)
+[English](README.md) · 简体中文　|　**下载** [v0.3.1](https://github.com/qfzc/PulseBar/releases/tag/v0.3.1) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/SHA256SUMS)
 
 Antigravity 按需刷新 · 空闲 60 分钟，活跃 10 分钟
 
@@ -14,10 +14,10 @@ Antigravity 按需刷新 · 空闲 60 分钟，活跃 10 分钟
 
 | 平台 | 桌面程序和命令行工具 |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.0/PulseBar-0.3.0-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-Linux-x64.tar.gz) |
 
 <p><img src="docs/images/overview-light.png" alt="浅色概览，展示硬件负载、实时网络速率与订阅剩余额度" width="46%"> <img src="docs/images/overview-dark.png" alt="深色概览，按来源和模型组展示五小时及每周额度" width="46%"></p>
 

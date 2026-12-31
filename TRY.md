@@ -1,4 +1,4 @@
-# PulseBar 0.3.0 for macOS · installation and verification
+# PulseBar 0.3.1 for macOS · installation and verification
 
 Choose arm64 for Apple Silicon or x86_64 for Intel. Both the app and CLI
 have local ad hoc signatures. There is no Developer ID signature or Apple
