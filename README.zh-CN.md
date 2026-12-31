@@ -1,25 +1,25 @@
 # PulseBar
 
-**0.3.1** · [六家订阅接入](docs/coding-plans.md)
+**0.3.2** · [六家订阅接入](docs/coding-plans.md)
 
-单击菜单栏打开主页。CPU、GPU、内存走势来自已有采样，留白表示还没有足够的历史。订阅剩余不超过 10%、失效或不可用时，顶部按耗尽、低余量、来源异常和过期排序，每页最多三项。点击可进入对应详情。这个提示不触发通知，通知仍须在账号中单独配置。缺失窗口显示横杠，悬停看用量和本地重置时间。
+单击菜单栏打开主页。CPU、GPU、内存走势来自已有采样，留白表示还没有足够的历史。订阅剩余不超过 10%、失效或不可用时，顶部按耗尽、低余量、来源异常和过期排序，每页最多三项。点击可进入对应详情。这个提示不触发通知，通知仍须在账号中单独配置。缺失窗口显示横杠，首页和详情按已用比例填充。例如已用 79%，剩余 21%，进度条填充 79%。悬停或聚焦读数，或查看详情第二行，可见剩余额度和本地重置时间。
 
 设置 → 通用 → AI 账号 → 添加 → 订阅。腾讯云为实验性接入，需要已授权的命名 STS 身份和 Python 3、tccli、腾讯云 SDK。智谱、MiniMax、Kimi 使用订阅密钥，百炼和方舟分别使用已授权的 bl、arkcli。六家仅以模拟响应验证，真实可用性取决于服务和账号权限。
 
-[English](README.md) · 简体中文　|　**下载** [v0.3.1](https://github.com/qfzc/PulseBar/releases/tag/v0.3.1) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/SHA256SUMS)
+[English](README.md) · 简体中文　|　**下载** [v0.3.2](https://github.com/qfzc/PulseBar/releases/tag/v0.3.2) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/SHA256SUMS)
 
 Antigravity 按需刷新 · 空闲 60 分钟，活跃 10 分钟
 
-**一个面板，同时看硬件负载和 AI 订阅额度。** PulseBar 用 Rust 编写，常驻 macOS 菜单栏或 Windows、Linux 系统托盘。你可以在查看 CPU、GPU、内存、磁盘和网络状态的同时，了解 Codex、Claude Code 和 Antigravity 还剩多少额度。额度周期和重置时间以服务商实际返回的数据为准。Codex 只返回周窗口时，概览、详情和原有 Codex 固定项只显示每周额度。切换账号后请在冷却结束时刷新，以新查询结果为准。
+**一个面板，同时看硬件负载和 AI 订阅额度。** PulseBar 用 Rust 编写，常驻 macOS 菜单栏或 Windows、Linux 系统托盘。你可以在查看 CPU、GPU、内存、磁盘和网络状态的同时，了解 Codex、Claude Code 和 Antigravity 已用多少额度。额度周期和重置时间以服务商实际返回的数据为准。Codex 只返回周窗口时，概览、详情和原有 Codex 固定项只显示每周额度。切换账号后请在冷却结束时刷新，以新查询结果为准。
 
 | 平台 | 桌面程序和命令行工具 |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-Linux-x64.tar.gz) |
 
-<p><img src="docs/images/overview-light.png" alt="浅色概览，展示硬件负载、实时网络速率与订阅剩余额度" width="46%"> <img src="docs/images/overview-dark.png" alt="深色概览，按来源和模型组展示五小时及每周额度" width="46%"></p>
+<p><img src="docs/images/overview-light.png" alt="浅色模拟示例，Codex 每周已用 79%" width="46%"> <img src="docs/images/overview-dark.png" alt="深色模拟示例，Codex 每周已用 79%" width="46%"></p>
 
 *截图来自 macOS 版 PulseBar 0.3.0，读数均为模拟数据。示例中的 Codex 仅返回周额度。*
 

@@ -1,4 +1,4 @@
-# PulseBar 0.3.1 for macOS · installation and verification
+# PulseBar 0.3.2 for macOS · installation and verification
 
 Choose arm64 for Apple Silicon or x86_64 for Intel. Both the app and CLI
 have local ad hoc signatures. There is no Developer ID signature or Apple
@@ -37,7 +37,7 @@ run. No installation or account is required. See README.md for details.
 
 The overview shows reported windows only for Codex. A weekly-only response uses the weekly column and any existing default Codex pin. See [coding plan setup](docs/coding-plans.md) for optional providers. A missing window means the CLI
 did not supply it. It is never inferred from usage logs or proxy balances.
-Hover a quota cell to see usage and local reset time in the footer. Only the earliest known
+For 79% used, both the overview and detail bars fill to 79%. Check the second line in details or hover a quota cell to see 21% remaining and local reset time in the footer. Only the earliest known
 future reset is highlighted on the overview. Click the provider for
 grouped windows, pin actions, source and sample time.
 After switching accounts in the official app, refresh or restart PulseBar.

@@ -116,13 +116,13 @@ pub(super) fn issues(a: &App, keys: &[String]) -> Vec<Issue> {
                     0,
                     key,
                     if w.count_only() {
-                        "0".into()
+                        msg("{} left", &["0"])
                     } else {
-                        "0%".into()
+                        msg("{} used", &[&pct(w.used_percent)])
                     },
                 )
             } else if w.remaining_percent <= 10. {
-                add(1, key, pct(w.remaining_percent))
+                add(1, key, msg("{} used", &[&pct(w.used_percent)]))
             }
         }
     }
@@ -165,7 +165,7 @@ pub(super) fn summary(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         let period = item.key.rsplit(" · ").next().unwrap_or_default();
         let state = if pages > 1 && item.description == tr("Check access") {
             tr("Auth issue").into()
-        } else if period.is_empty() {
+        } else if period.is_empty() || (item.rank < 2 && tr(period).chars().count() > 3) {
             item.description.clone()
         } else {
             format!("{} {}", tr(period), item.description)
@@ -514,36 +514,56 @@ fn quota_color(p: Ink, left: f64) -> Color {
         p.cyan
     }
 }
-fn usage(w: &Window, include_counts: bool) -> String {
-    if w.count_only() {
-        msg("{} left", &[&w.count_label().unwrap()])
+fn precise_percent(n: f64) -> String {
+    if n > 0. && n < 0.01 {
+        "<0.01".to_owned()
+    } else if n > 99.99 && n < 100. {
+        ">99.99".to_owned()
     } else {
-        let n = w.used_percent;
-        let label = if n > 0. && n < 0.01 {
-            "<0.01%".to_owned()
-        } else if n > 99.99 && n < 100. {
-            ">99.99%".to_owned()
-        } else {
-            format!(
-                "{}%",
-                format!("{n:.2}")
-                    .trim_end_matches('0')
-                    .trim_end_matches('.')
-            )
-        };
-        match w.count_label().filter(|_| include_counts) {
-            Some(count) => msg("{} left · {} used", &[&count, &label]),
-            None => msg("{} used", &[&label]),
-        }
+        format!("{n:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 }
-fn info(w: &Window, include_counts: bool) -> String {
-    let used = usage(w, include_counts);
+
+fn remaining_label(w: &Window) -> String {
+    let value = if w.count_only() {
+        w.count_label().unwrap()
+    } else {
+        format!("{}%", precise_percent(w.remaining_percent))
+    };
+    msg("{} left", &[&value])
+}
+
+fn usage_meter(w: &Window, p: Ink) -> Option<Meter> {
+    (!w.count_only()).then(|| {
+        Meter(
+            (w.used_percent / 100.) as f32,
+            quota_color(p, w.remaining_percent),
+            p.line,
+        )
+    })
+}
+
+fn detail_quota(w: &Window, p: Ink, source: &str) -> (Option<Meter>, String, String) {
     let reset = w.resets_at.map_or_else(
         || tr("Reset not reported").into(),
         |t| msg("Resets {}", &[&local(t)]),
     );
-    format!("{used}  ·  {reset}")
+    let Some(meter) = usage_meter(w, p) else {
+        return (None, remaining_label(w), reset);
+    };
+    let title = msg("{}% used", &[&precise_percent(w.used_percent)]);
+    let mut left = format!("{}%", precise_percent(w.remaining_percent));
+    if let Some(count) = w
+        .count_label()
+        .filter(|s| s.len() <= 16 || source != "tencent-coding")
+    {
+        left.push_str(&format!(" ({count})"));
+    }
+    let remaining = msg("{} left", &[&left]);
+    (Some(meter), title, format!("{remaining}  ·  {reset}"))
 }
 pub(super) fn targets(a: &App, keys: &[String]) -> Vec<(String, String)> {
     let mut cells = Vec::new();
@@ -603,6 +623,13 @@ fn cell(
         .on_exit(Msg::QuotaHover(target, false))
         .into()
 }
+fn home_quota(w: &Window, p: Ink) -> (Option<Meter>, String) {
+    match usage_meter(w, p) {
+        Some(meter) => (Some(meter), pct(w.used_percent)),
+        None => (None, msg("{} left", &[&trim(&w.count_label().unwrap(), 6)])),
+    }
+}
+
 fn cell_value(p: Ink, r: &Reading, w: Option<&Window>, clock: i64) -> El<'static> {
     let Some(w) = w else {
         return text("—")
@@ -621,20 +648,11 @@ fn cell_value(p: Ink, r: &Reading, w: Option<&Window>, clock: i64) -> El<'static
             .into();
     }
     let n = w.remaining_percent;
-    let c = quota_color(p, n);
     let mut line = widget::Row::new().width(Fill).align_y(Alignment::Center);
-    if !w.count_only() {
-        line = line.push(
-            graphic(Meter((n / 100.) as f32, c, p.line))
-                .width(Fill)
-                .height(4.5),
-        )
+    let (meter, label) = home_quota(w, p);
+    if let Some(meter) = meter {
+        line = line.push(graphic(meter).width(Fill).height(4.5));
     }
-    let label = if w.count_only() {
-        trim(&w.count_label().unwrap(), 9)
-    } else {
-        pct(n)
-    };
     let mut number = text(label)
         .size(13)
         .font(if n <= 10. { bold() } else { regular() })
@@ -700,7 +718,7 @@ pub(super) fn table(a: &App, p: Ink, keys: &[String]) -> El<'static> {
             r.error.is_none() && groups(id, &r).iter().any(|g| g.slots[0].is_some())
         })
     });
-    let mut header = row![text(tr("Quota left")).width(width).size(12)];
+    let mut header = row![text(tr("Quota used")).width(width).size(12)];
     if show_five {
         header = header
             .push(text(tr("5 hours")).width(Fill).size(12).center())
@@ -930,11 +948,11 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         } else {
             format!("{} · {}", name(id), tr(key))
         };
-        let (used, reset) = match window {
+        let (remaining, reset) = match window {
             None => (tr("Window not reported").to_owned(), None),
             Some(w) if !current(&r, w, now()) => (tr("Expired · Refresh").to_owned(), None),
             Some(w) => (
-                usage(w, false),
+                remaining_label(w),
                 Some(
                     w.resets_at
                         .map_or_else(|| tr("Not reported").into(), local_minute),
@@ -943,7 +961,7 @@ pub(super) fn footer(a: &App, p: Ink, keys: &[String]) -> Option<El<'static>> {
         };
         let left = widget::column![
             strong(short_name(&label, 22)).size(12),
-            text(used).color(p.sub).size(12)
+            text(remaining).color(p.sub).size(12)
         ]
         .width(Fill);
         let mut line = row![left];
@@ -1174,8 +1192,7 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                             strong(title)
                                 .wrapping(widget::text::Wrapping::Glyph)
                                 .size(14)
-                                .width(Fill),
-                            text(tr("Remaining")).size(12).color(p.sub)
+                                .width(Fill)
                         ]
                         .spacing(7)
                         .align_y(Alignment::Center)
@@ -1194,44 +1211,34 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                         other => tr(other),
                     };
                     let mut line = row![
-                        text(if repeat {
-                            match key {
-                                "7d" => tr("Weekly left").into(),
-                                "5h" => tr("5h left").into(),
-                                _ => msg("{} left", &[label]),
-                            }
-                        } else {
-                            label.to_owned()
-                        })
-                        .size(13)
-                        .color(if focus == Some(key) { p.link } else { p.fg })
-                        .width(if repeat { 76 } else { 68 })
+                        text(label.to_owned())
+                            .size(13)
+                            .color(if focus == Some(key) { p.link } else { p.fg })
+                            .width(if matches!(key, "5h" | "7d") { 56 } else { 68 })
                     ]
                     .align_y(Alignment::Center)
                     .spacing(5);
                     if current(&r, w, clock) {
-                        let n = w.remaining_percent;
-                        if !w.count_only() {
-                            line = line.push(
-                                graphic(Meter((n / 100.) as f32, quota_color(p, n), p.line))
-                                    .width(Fill)
-                                    .height(6),
-                            )
-                        }
-                        if w.count_only() {
-                            line = line.push(Space::with_width(Fill))
-                        }
-                        let count = w.count_label().filter(|s| w.count_only() || s.len() <= 16);
+                        let (meter, title, info) = detail_quota(w, p, &r.source);
+                        line = line.push(match meter {
+                            Some(meter) => El::new(graphic(meter).width(Fill).height(6)),
+                            None => El::new(Space::with_width(Fill)),
+                        });
                         line = line.push(
-                            strong(count.unwrap_or_else(|| pct(n)))
-                                .size(14)
-                                .color(if n <= 10. { p.warn } else { p.fg })
-                                .align_x(Alignment::End)
-                                .width(if w.remaining_count.is_some() {
+                            strong(title)
+                                // Keep the track stable even for ">99.99% used".
+                                .width(if w.count_only() {
                                     Length::Shrink
                                 } else {
-                                    Length::Fixed(51.)
-                                }),
+                                    Length::Fixed(96.)
+                                })
+                                .size(14)
+                                .color(if w.remaining_percent <= 10. {
+                                    p.warn
+                                } else {
+                                    p.fg
+                                })
+                                .align_x(Alignment::End),
                         );
                         if let Some(k) = pin_key(id, key) {
                             let legacy = id == CODEX
@@ -1241,12 +1248,9 @@ pub(super) fn detail(a: &App, p: Ink, id: &str) -> El<'static> {
                             line = line.push(pin(a, p, if legacy { CODEX } else { &k }))
                         }
                         card = card.push(container(line).center_y(32)).push(
-                            container(
-                                text(info(w, r.source != "tencent-coding"))
-                                    .size(12)
-                                    .color(p.sub),
-                            )
-                            .padding(iced::Padding::default().bottom(if compact { 2 } else { 8 })),
+                            container(text(info).size(12).color(p.sub)).padding(
+                                iced::Padding::default().bottom(if compact { 2 } else { 8 }),
+                            ),
                         );
                     } else {
                         card = card.push(
@@ -1389,6 +1393,79 @@ mod layout_tests {
             },
         );
     }
+    #[test]
+    fn home_and_detail_fill_from_unrounded_usage_and_warn_on_remaining() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        let reset = now() + 300;
+        for light in [true, false] {
+            let p = Ink::new(light);
+            for (used, color) in [
+                (0., p.cyan),
+                (0.001, p.cyan),
+                (69.999, p.cyan),
+                (70., p.amber),
+                (79., p.amber),
+                (79.456, p.amber),
+                (89.999, p.amber),
+                (90., p.warn),
+                (99.999, p.warn),
+                (100., p.warn),
+            ] {
+                add(&mut a, CODEX, &[("7d", used, Some(reset))]);
+                let r = reading(&a.data[CODEX]).unwrap();
+                assert!(r.five_hour.is_none());
+                let w = r.seven_day.unwrap();
+                let (home, label) = home_quota(&w, p);
+                let (detail, title, info) = detail_quota(&w, p, &r.source);
+                for meter in [home.unwrap(), detail.unwrap()] {
+                    assert_eq!(meter.0, (used / 100.) as f32);
+                    assert_eq!(meter.1, color);
+                }
+                assert_eq!(label, pct(used));
+                if used == 79. {
+                    assert_eq!(title, msg("{}% used", &["79"]));
+                    assert_eq!(remaining_label(&w), msg("{} left", &["21%"]));
+                    assert_eq!(
+                        info,
+                        format!(
+                            "{}  ·  {}",
+                            remaining_label(&w),
+                            msg("Resets {}", &[&local(reset)])
+                        )
+                    );
+                }
+            }
+        }
+        assert_eq!(precise_percent(0.001), "<0.01");
+        assert_eq!(precise_percent(99.999), ">99.99");
+    }
+
+    #[test]
+    fn count_only_stays_remaining_and_summary_orders_by_exhaustion() {
+        let (mut a, _) = boot(std::time::Instant::now());
+        add(&mut a, CLAUDE, &[("5h", 90., None), ("7d", 100., None)]);
+        let list = issues(&a, &[CLAUDE.into()]);
+        assert_eq!(list[0].description, msg("{} used", &["100%"]));
+        assert_eq!(list[1].description, msg("{} used", &["90%"]));
+        add(&mut a, AGY, &[]);
+        a.data.get_mut(AGY).unwrap().cards.push(Card::ProgressBar {
+            label: "Gemini · 1d".into(),
+            used: 23.,
+            total: 0.,
+            unit: "remaining_count".into(),
+            reset_hint: None,
+        });
+        let r = reading(&a.data[AGY]).unwrap();
+        let w = &r.additional["Gemini · 1d"];
+        let p = Ink::new(true);
+        let (home, label) = home_quota(w, p);
+        let (detail, title, info) = detail_quota(w, p, &r.source);
+        assert!(home.is_none() && detail.is_none());
+        assert_eq!(label, msg("{} left", &["23"]));
+        assert_eq!(label, title);
+        assert_eq!(info, tr("Reset not reported"));
+    }
+
     #[test]
     fn title_hints_follow_page_and_restore_keyboard_context() {
         let (mut a, _) = boot(std::time::Instant::now());

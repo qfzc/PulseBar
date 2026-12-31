@@ -1,29 +1,29 @@
 # PulseBar
 
-**0.3.1** · [China coding plans](docs/coding-plans.md)
+**0.3.2** · [China coding plans](docs/coding-plans.md)
 
-Click the menu bar to open the overview. CPU, GPU and memory trends use existing samples. The overview highlights exhausted windows, 10% or less remaining, source errors and stale data. Click an item to inspect its window. Notifications remain opt-in. A dash marks a missing window. Hover to inspect usage and local reset time.
+Click the menu bar to open the overview. CPU, GPU and memory trends use existing samples. The overview highlights exhausted windows, 10% or less remaining, source errors and stale data. Click an item to inspect its window. Notifications remain opt-in. A dash marks a missing window. Overview and detail bars show usage. At 79% used, the bar fills to 79%. Hover or focus a reading, or check the second line in details, to see 21% remaining and the local reset time.
 
 Settings → General → AI accounts → Add → Plans. Experimental Tencent Cloud monitoring requires Python 3, tccli, the Tencent SDK and a named temporary STS profile. GLM, MiniMax and Kimi require subscription keys. Bailian and Ark use signed-in bl and arkcli profiles. These integrations were tested with simulated responses. Live access depends on the provider and account.
 
-English · [简体中文](README.zh-CN.md)　|　**Download** [v0.3.1](https://github.com/qfzc/PulseBar/releases/tag/v0.3.1) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/SHA256SUMS)
+English · [简体中文](README.zh-CN.md)　|　**Download** [v0.3.2](https://github.com/qfzc/PulseBar/releases/tag/v0.3.2) · [SHA256SUMS](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/SHA256SUMS)
 
 Antigravity refreshes every 60 minutes when idle and every 10 minutes when active.
 
 **Hardware activity and AI quotas in one panel.** PulseBar is a native system
 monitor and AI quota tracker built in Rust for the macOS menu bar and the
 Windows and Linux system tray. Check CPU, GPU, memory, disk and network activity
-alongside remaining Codex, Claude Code and Antigravity quotas. Five-hour and
+alongside Codex, Claude Code and Antigravity quotas. Five-hour and
 weekly windows and reset times appear when the provider reports them.
 
 | Platform | Desktop + CLI |
 |---|---|
-| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-macOS-arm64.zip) |
-| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-macOS-x86_64.zip) |
-| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-Windows-x64.zip) |
-| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.1/PulseBar-0.3.1-Linux-x64.tar.gz) |
+| macOS · Apple Silicon | [arm64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-macOS-arm64.zip) |
+| macOS · Intel | [x86_64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-macOS-x86_64.zip) |
+| Windows · x64 | [x64 ZIP](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-Windows-x64.zip) |
+| Linux · x64 | [x64 tar.gz](https://github.com/qfzc/PulseBar/releases/download/v0.3.2/PulseBar-0.3.2-Linux-x64.tar.gz) |
 
-<p><img src="docs/images/overview-light.png" alt="Light overview with CPU, GPU, memory, network and quota remaining" width="46%"> <img src="docs/images/overview-dark.png" alt="Dark overview showing five-hour and weekly quotas by provider" width="46%"></p>
+<p><img src="docs/images/overview-light.png" alt="Light sample showing 79% weekly Codex usage" width="46%"> <img src="docs/images/overview-dark.png" alt="Dark sample showing 79% weekly Codex usage" width="46%"></p>
 
 *PulseBar 0.3.0 on macOS with simulated data. Codex reports only a weekly window in this example.*
 
